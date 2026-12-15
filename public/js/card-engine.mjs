@@ -46,6 +46,7 @@ function startAmbientParticles(canvas, theme) {
   window.addEventListener("resize", resize);
 
   const isSakura = theme.particles === "sakura-petals";
+  const isSea = theme.particles === "sea-bubbles";
   const sakuraPalette = ["#F3A6B8", "#F8C3D0", "#E8879E", "#FADCE4"];
   const count = isSakura ? 30 : 26;
   const motes = Array.from({ length: count }, (_, idx) => {
@@ -54,6 +55,7 @@ function startAmbientParticles(canvas, theme) {
     const isPaw =
       (theme.particles === "cat-paws" && roll < 0.34) ||
       (isSakura && !isPetal && roll < 0.86);
+    const isBubble = isSea && roll < 0.68;
     return {
       x: Math.random() * (width || 400),
       y: Math.random() * (height || 700),
@@ -66,9 +68,27 @@ function startAmbientParticles(canvas, theme) {
       spin: (Math.random() - 0.5) * 0.024,
       color: sakuraPalette[idx % sakuraPalette.length],
       isPetal,
-      isPaw
+      isPaw,
+      isBubble
     };
   });
+
+  function drawBubble(x, y, radius, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, radius * 0.16);
+    ctx.strokeStyle = theme.colors.accent;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.35, y - radius * 0.35, radius * 0.22, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+    ctx.restore();
+  }
 
   function drawTinyPaw(x, y, size, color, alpha) {
     ctx.save();
@@ -107,7 +127,9 @@ function startAmbientParticles(canvas, theme) {
   function triggerBurst(cx, cy, particleCount = 34) {
     const palette = isSakura
       ? ["#E87A96", "#F4A7B9", "#FADCE4", theme.colors.gold]
-      : [theme.colors.accent, theme.colors.gold, "#FFD166", "#F4978E"];
+      : isSea
+        ? [theme.colors.accent, "#EE8B6E", "#F6D774", "#A9D8E2"]
+        : [theme.colors.accent, theme.colors.gold, "#FFD166", "#F4978E"];
     for (let i = 0; i < particleCount; i++) {
       const angle = (Math.PI * 2 * i) / particleCount + (Math.random() - 0.5) * 0.3;
       const speed = 2.2 + Math.random() * 5.2;
@@ -115,6 +137,7 @@ function startAmbientParticles(canvas, theme) {
       const isPaw =
         (theme.particles === "cat-paws" && i % 3 === 0) ||
         (isSakura && !isPetal && i % 5 === 1);
+      const isBubble = isSea && i % 3 === 0;
       bursts.push({
         x: cx,
         y: cy,
@@ -126,7 +149,8 @@ function startAmbientParticles(canvas, theme) {
         spin: (Math.random() - 0.5) * 0.09,
         color: palette[i % palette.length],
         isPetal,
-        isPaw
+        isPaw,
+        isBubble
       });
     }
   }
@@ -153,7 +177,9 @@ function startAmbientParticles(canvas, theme) {
           m.y = height + 15;
           m.x = Math.random() * width;
         }
-        if (m.isPaw) {
+        if (m.isBubble) {
+          drawBubble(m.x, m.y, m.r * 1.35, m.alpha * (0.7 + 0.3 * Math.sin(m.phase)));
+        } else if (m.isPaw) {
           drawTinyPaw(m.x, m.y, m.r * 1.7, theme.colors.gold, m.alpha * 0.55);
         } else {
           ctx.beginPath();
@@ -179,6 +205,8 @@ function startAmbientParticles(canvas, theme) {
       if (b.isPetal) {
         b.angle += b.spin;
         drawSakuraPetal(b.x, b.y, b.size * 1.25, b.angle, 0.82, b.color, b.alpha);
+      } else if (b.isBubble) {
+        drawBubble(b.x, b.y, b.size * 0.9, b.alpha);
       } else if (b.isPaw) {
         drawTinyPaw(b.x, b.y, b.size * 1.4, b.color, b.alpha);
       } else {
@@ -260,6 +288,8 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
 
   const payload = cardRecord.payload || {};
   const theme = getTheme(payload.themeId);
+  const motif = theme.motif || "🐾";
+  const foilName = theme.foilName || "金箔";
   const musicBox = createMusicBox();
 
   const resolveAssetUrl = (url) => {
@@ -574,7 +604,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
                    giftRevealStyle === "scratch"
                      ? `<!-- Metallic Cat-Paw Scratch Card -->
                         <p style="font-size:13px;text-align:center;color:var(--c-muted);margin:0 0 14px;font-family:'PingFang TC',sans-serif;" data-role="scratch-hint">
-                          🐾 用手指或滑鼠刮開金箔，揭曉生日禮物！
+                          ${motif} 用手指或滑鼠刮開${foilName}，揭曉生日禮物！
                         </p>
                         <div class="pm-scratch-container" data-role="scratch-wrap">
                           <canvas class="pm-scratch-canvas ${hasExistingRedeemedVoucher || unlockState.gift ? "cleared" : ""}" data-role="scratch-canvas"></canvas>
@@ -829,13 +859,13 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
                        return `
                        <button type="button" class="pm-voucher-item ${isClaimed ? "claimed" : ""}" data-voucher-idx="${idx}">
                          <div style="min-width:0;">
-                           <div style="font-size:15px;font-weight:700;color:var(--c-ink);">${escapeHtml(v.icon || "🐾")} ${escapeHtml(v.title)}</div>
+                           <div style="font-size:15px;font-weight:700;color:var(--c-ink);">${escapeHtml(v.icon || motif)} ${escapeHtml(v.title)}</div>
                            ${v.note ? `<div style="font-size:12px;color:var(--c-muted);margin-top:3px;font-family:'PingFang TC',sans-serif;">${escapeHtml(v.note)}</div>` : ""}
                            <div class="pm-voucher-claimed-meta" data-voucher-meta style="${isClaimed ? "" : "display:none;"}">
                              ${isClaimed ? `✅ 已於 ${escapeHtml(formatDateTimeYmdHm(claim.claimedAt))} 兌換` : ""}
                            </div>
                          </div>
-                         <span class="pm-voucher-stamp" data-voucher-stamp>${isClaimed ? "🐾 已兌換" : "立即兌換"}</span>
+                         <span class="pm-voucher-stamp" data-voucher-stamp>${isClaimed ? `${motif} 已兌換` : "立即兌換"}</span>
                        </button>`;
                      })
                      .join("")}
@@ -1466,7 +1496,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     modal.className = "pm-modal-backdrop";
     modal.innerHTML = `
       <div class="pm-confirm-dialog" role="dialog" aria-modal="true">
-        <div style="font-size:38px;line-height:1;margin-bottom:8px;">${escapeHtml(voucher.icon || "🐾")}</div>
+        <div style="font-size:38px;line-height:1;margin-bottom:8px;">${escapeHtml(voucher.icon || motif)}</div>
         <h3 style="font-size:19px;margin:0 0 6px;color:var(--c-ink);">確定要兌換這張券嗎？</h3>
         <div style="font-size:15px;font-weight:700;color:var(--c-accent);margin-bottom:6px;">
           「${escapeHtml(voucher.title)}」
@@ -1477,7 +1507,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
         <div style="display:flex;gap:10px;justify-content:center;">
           <button type="button" class="pm-pill-btn" data-role="cancel-redeem" style="flex:1;justify-content:center;">先留著</button>
           <button type="button" class="pm-pill-btn" data-role="confirm-redeem" style="flex:1;justify-content:center;background:var(--c-accent);color:#fff;border-color:var(--c-accent);font-weight:700;">
-            確定兌換 🐾
+            確定兌換 ${motif}
           </button>
         </div>
       </div>
@@ -1540,7 +1570,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
 
           btn.classList.add("claimed");
           const stamp = btn.querySelector("[data-voucher-stamp]");
-          if (stamp) stamp.textContent = "🐾 已兌換";
+          if (stamp) stamp.textContent = `${motif} 已兌換`;
           const metaEl = btn.querySelector("[data-voucher-meta]");
           if (metaEl) {
             metaEl.style.display = "block";
@@ -1646,9 +1676,9 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     sctx.fillStyle = "rgba(58, 45, 39, 0.22)";
     sctx.font = '600 18px "PingFang TC", sans-serif';
     sctx.textAlign = "center";
-    sctx.fillText("✦ 輕輕刮開金箔 · 揭曉生日禮物 ✦", w / 2, h / 2 - 8);
+    sctx.fillText(`✦ 輕輕刮開${foilName} · 揭曉生日禮物 ✦`, w / 2, h / 2 - 8);
     sctx.font = '400 14px "PingFang TC", sans-serif';
-    sctx.fillText("🐾  🐾  🐾", w / 2, h / 2 + 24);
+    sctx.fillText(`${motif}  ${motif}  ${motif}`, w / 2, h / 2 + 24);
 
     let isDrawing = false;
     let revealed = false;

@@ -2,6 +2,7 @@ const THEME_LABELS = {
   "our-two-cats": "🐾 雙貓派對",
   "cat-atelier": "🎂 暖陽貓咪",
   "sakura-teahouse": "🌸 春櫻貓茶屋",
+  "seaside-party": "🌊 海岸派對",
   "moonlit-garden": "🌙 月光星夜",
   "champagne-film": "🥂 法式底片"
 };

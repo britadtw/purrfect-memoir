@@ -179,7 +179,7 @@ function collectDraftPayload() {
       stagingId: state.giftImage ? state.giftImage.stagingId : ""
     },
     vouchers: state.vouchers.map((v) => ({
-      icon: v.icon || "🐾",
+      icon: v.icon || "",
       title: v.title || "",
       note: v.note || ""
     }))
@@ -264,6 +264,7 @@ function renderThemePicker() {
     btn.addEventListener("click", () => {
       state.themeId = t.id;
       renderThemePicker();
+      renderVouchers(); // icon placeholders follow the theme's motif
     });
     grid.appendChild(btn);
   });
@@ -681,7 +682,7 @@ function renderVouchers() {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--st-input-bg);padding:8px 10px;border-radius:12px;border:1px solid var(--st-border);";
     row.innerHTML = `
-      <input type="text" class="st-input v-icon" value="${(v.icon || "🐾").replace(/"/g, "&quot;")}" style="width:54px;text-align:center;padding:6px;" />
+      <input type="text" class="st-input v-icon" value="${(v.icon || "").replace(/"/g, "&quot;")}" placeholder="${THEMES[state.themeId]?.motif || "🐾"}" title="留空會使用主題圖示" style="width:54px;text-align:center;padding:6px;" />
       <input type="text" class="st-input v-title" value="${(v.title || "").replace(/"/g, "&quot;")}" placeholder="兌換券名稱" style="flex:1;min-width:150px;padding:7px 10px;" />
       <input type="text" class="st-input v-note" value="${(v.note || "").replace(/"/g, "&quot;")}" placeholder="備註（選填）" style="flex:1;min-width:140px;padding:7px 10px;" />
       <button type="button" class="st-btn v-del" style="padding:5px 10px;font-size:12px;">✕</button>
@@ -935,7 +936,7 @@ function initStudio() {
 
   document.getElementById("addCustomVoucherBtn").addEventListener("click", () => {
     if (state.vouchers.length >= 6) return;
-    state.vouchers.push({ icon: "🐾", title: "", note: "" });
+    state.vouchers.push({ icon: "", title: "", note: "" });
     renderVouchers();
   });
 

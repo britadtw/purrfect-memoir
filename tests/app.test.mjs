@@ -636,3 +636,50 @@ test("Sakura Teahouse theme: assets exist on disk, OG image resolves, and offlin
   assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/gift.jpg"));
   assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/vignette.jpg"));
 });
+
+test("Seaside Party theme: no cat motif, assets exist, OG image and offline capsule use its own art", async (t) => {
+  const seaside = getTheme("seaside-party");
+  assert.equal(seaside.id, "seaside-party");
+  assert.equal(seaside.particles, "sea-bubbles");
+  assert.equal(seaside.motif, "🐚");
+  assert.ok(!/貓|喵|🐾/.test(JSON.stringify(seaside)), "Seaside theme should not mention cats");
+
+  for (const key of ["hero", "seal", "gift", "vignette"]) {
+    assert.ok(seaside.assets[key].startsWith("/assets/themes/seaside-party/"), `${key} should be the theme's own art`);
+    const diskPath = path.resolve(process.cwd(), "public", seaside.assets[key].replace(/^\//, ""));
+    assert.ok(fs.existsSync(diskPath), `Missing asset ${diskPath}`);
+    assert.ok(fs.statSync(diskPath).size > 10_000, `Asset ${diskPath} unexpectedly small`);
+  }
+
+  // The public pages describe how many themes there are; keep that in step with THEMES
+  assert.equal(Object.keys(THEMES).length, 6);
+  const studioHtml = fs.readFileSync(path.resolve(process.cwd(), "public/index.html"), "utf8");
+  assert.ok(studioHtml.includes("六種手繪主題"));
+  assert.ok(!studioHtml.includes("五種手繪主題"));
+
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-seaside-test-"));
+  const { handler } = createAppServer({ dataDir: tmpDataDir });
+  t.after(() => {
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  });
+
+  const createRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/cards",
+    headers: { "Content-Type": "application/json" },
+    body: {
+      preferredSlug: "seaside-party",
+      payload: { themeId: "seaside-party", recipientName: "小海", headline: "海邊生日快樂", letterBody: "生日快樂！" }
+    }
+  });
+  assert.equal(createRes.status, 201);
+  assert.ok(createRes.json().qrSvg.includes("#2F7F9C"));
+
+  const ogHtml = (await invokeHandler(handler, { url: "/c/seaside-party" })).text();
+  assert.ok(ogHtml.includes("/assets/themes/seaside-party/hero.jpg"));
+
+  const capHtml = (await invokeHandler(handler, { url: "/api/cards/seaside-party/capsule" })).text();
+  for (const key of ["hero", "seal", "gift", "vignette"]) {
+    assert.ok(capHtml.includes(`/assets/themes/seaside-party/${key}.jpg`));
+  }
+});

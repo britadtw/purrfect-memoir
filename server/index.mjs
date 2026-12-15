@@ -71,7 +71,7 @@ Sitemap: ${origin}/sitemap.xml
 
 ## 重點
 
-- 內容：五種手繪主題、兩首背景配樂（可靜音）、最多 12 張照片、一段祝福短片、一封信與 P.S.、主禮物（連點拆禮盒或金箔刮刮樂）、心意兌換券。
+- 內容：六種手繪主題、兩首背景配樂（可靜音）、最多 12 張照片、一段祝福短片、一封信與 P.S.、主禮物（連點拆禮盒或金箔刮刮樂）、心意兌換券。
 - 分享：產生連結與 QR Code，可傳 LINE、iMessage 或印在實體卡片上；可設定開信密碼。
 - 保存：連結預設保留 30 天，到期清除照片與影片。永久收藏有三種方式：下載單一 HTML 離線時光膠囊、存成 1080×1920 紀念海報、設定永久保存密語讓連結不過期。
 - 隱私：個人卡片只有持有連結的人能開啟，不提供搜尋引擎收錄；公開的只有示範卡。
@@ -594,7 +594,8 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           },
           vouchers: Array.isArray(input.vouchers)
             ? input.vouchers.slice(0, 6).map((v) => ({
-                icon: String(v?.icon || "🐾").slice(0, 8),
+                // Empty icon = the card shows its theme's motif (🐾 for cat themes, 🐚 for the seaside)
+                icon: String(v?.icon || "").slice(0, 8),
                 title: String(v?.title || "").slice(0, 80),
                 note: String(v?.note || "").slice(0, 120)
               }))

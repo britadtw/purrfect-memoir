@@ -95,6 +95,40 @@ export const THEMES = {
       vignette: "/assets/themes/sakura-teahouse/vignette.jpg"
     }
   },
+  "seaside-party": {
+    id: "seaside-party",
+    name: "晨光海岸生日派對",
+    subtitle: "海風藍調與貝殼蛋糕",
+    badge: "🌊 海岸派對",
+    isDark: false,
+    paperBlend: "multiply",
+    motif: "🐚",
+    foilName: "海玻璃",
+    colors: {
+      bg: "#F8F6F0",
+      bgSecondary: "#ECF2F1",
+      surface: "#FFFEFB",
+      ink: "#22394A",
+      muted: "#5F7684",
+      accent: "#2F7F9C",
+      accentSoft: "#D9EDF2",
+      gold: "#D6AE6C",
+      border: "#D9E5E6",
+      envelopeBody: "#E9F2F2",
+      envelopeFlap: "#DAE9EB",
+      foilStart: "#BFE0E8",
+      foilEnd: "#6FA9BC"
+    },
+    particles: "sea-bubbles",
+    sealPrompt: "輕觸貝殼封蠟 · 打開海邊的生日派對",
+    easterEggToast: "聽，海浪也在為你唱生日快樂 🌊",
+    assets: {
+      hero: "/assets/themes/seaside-party/hero.jpg",
+      seal: "/assets/themes/seaside-party/seal.jpg",
+      gift: "/assets/themes/seaside-party/gift.jpg",
+      vignette: "/assets/themes/seaside-party/vignette.jpg"
+    }
+  },
   "moonlit-garden": {
     id: "moonlit-garden",
     name: "月光星夜玻璃花房",
