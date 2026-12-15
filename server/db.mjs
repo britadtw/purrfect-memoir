@@ -66,6 +66,7 @@ export function createCardStore({ dataDir }) {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS cards (
       id TEXT PRIMARY KEY,
       slug TEXT UNIQUE NOT NULL,
@@ -133,6 +134,13 @@ export function createCardStore({ dataDir }) {
     VALUES (?, ?, ?, ?, ?, ?)
   `);
   const pruneOldEventsStmt = db.prepare(`DELETE FROM analytics_events WHERE created_at < ?`);
+  const detachEventsStmt = db.prepare(`UPDATE analytics_events SET slug = NULL WHERE slug = ?`);
+
+  // secure_delete zeroes freed space in the database file; the write-ahead log still holds old copies
+  // of every changed page until it is checkpointed and truncated.
+  function eraseOldPages() {
+    db.exec(`PRAGMA wal_checkpoint(TRUNCATE)`);
+  }
 
   function hashPasscode(code) {
     if (!code || !String(code).trim()) return null;
@@ -242,7 +250,8 @@ export function createCardStore({ dataDir }) {
 
     const now = Date.now();
     if (!row.is_permanent && now > row.expires_at) {
-      removeCardCompletely(row.id);
+      removeCardCompletely(row);
+      eraseOldPages();
       return { status: "expired", expiredAt: row.expires_at };
     }
 
@@ -374,8 +383,10 @@ export function createCardStore({ dataDir }) {
     };
   }
 
-  function removeCardCompletely(id) {
+  function removeCardCompletely({ id, slug }) {
     deleteByIdStmt.run(id);
+    // Keep the funnel counts, but not the card's link code: creators may have typed a name into it.
+    detachEventsStmt.run(slug);
     const dir = path.join(uploadsDir, id);
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -386,7 +397,8 @@ export function createCardStore({ dataDir }) {
     if (slug === "demo-cat-1207") return { status: "protected" };
     const row = getBySlugStmt.get(slug);
     if (!row) return { status: "not_found" };
-    removeCardCompletely(row.id);
+    removeCardCompletely(row);
+    eraseOldPages();
     return { status: "ok", slug };
   }
 
@@ -394,11 +406,12 @@ export function createCardStore({ dataDir }) {
     const now = Date.now();
     const expiredRows = findExpiredStmt.all(now);
     for (const row of expiredRows) {
-      removeCardCompletely(row.id);
+      removeCardCompletely(row);
     }
     try {
       pruneOldEventsStmt.run(now - EVENT_RETENTION_MS);
     } catch (_) {}
+    eraseOldPages();
     try {
       const files = fs.readdirSync(stagingDir);
       for (const f of files) {

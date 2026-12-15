@@ -86,6 +86,13 @@ cloudflared tunnel --url http://localhost:3210
 - `server/`：Node 22 HTTP 伺服器、SQLite 30 天到期管理、HTTP 206 影片串流、零相依 SVG QR Code 產生器、單檔時光膠囊編譯器。
 - `public/`：卡片製作工坊 (`index.html`, `js/studio.mjs`)、動畫卡片渲染引擎 (`js/card-engine.mjs`, `js/audio-box.mjs`, `js/poster-export.mjs`) 與三大主題手繪插畫素材 (`assets/themes/`)。
 
+## 🔒 隱私與刪除
+
+- 卡片內容（收件人、署名、信件、禮物與兌換券）存在 `data/cards.sqlite`，照片與影片存在 `data/uploads/<卡片 id>/`，未發佈的暫存上傳兩小時後清除。未設永久保存的卡片 30 天後到期：服務啟動時與每小時巡檢刪除，到期後有人開啟連結也會當場刪除；管理員可在 `/admin` 提前刪除單張卡片。
+- 刪除時移除資料列與整個上傳資料夾。統計事件保留 180 天；卡片刪除後，事件上的網址代號一併清空，因為自訂代號可能含有名字。
+- SQLite 開啟 `secure_delete`，刪除的內容會在資料庫檔內以零覆寫。每次刪除與巡檢之後，伺服器執行 `wal_checkpoint(TRUNCATE)` 清空 WAL，舊版本不會留在 `-wal` 檔。`tests/erasure.test.mjs` 在伺服器執行中直接搜尋資料庫檔案的位元組來驗證。
+- 已下載的離線時光膠囊與紀念海報，以及封存到 Nextcloud 的副本，不受雲端刪除影響。
+
 ## 🔎 搜尋與 AI 收錄
 
 - 公開頁：製作工坊 `/` 與示範卡 `/c/demo`。首頁含介紹、保存方式、範例、FAQ、canonical、Open Graph 與 JSON-LD；FAQ 結構化資料必須和頁面上的問答逐字一致，測試會檢查。
