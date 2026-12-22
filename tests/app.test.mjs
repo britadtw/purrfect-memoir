@@ -211,7 +211,37 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   assert.match((await invokeHandler(handler, { url: "/robots.txt" })).text(), /Sitemap: http:\/\/localhost:3210\/sitemap\.xml/);
   const seoSitemap = (await invokeHandler(handler, { url: "/sitemap.xml" })).text();
   assert.match(seoSitemap, /<loc>http:\/\/localhost:3210\/c\/demo<\/loc>/);
+  assert.match(seoSitemap, /<loc>http:\/\/localhost:3210\/wishes<\/loc><lastmod>\d{4}-\d\d-\d\d<\/lastmod>/);
   assert.doesNotMatch(seoSitemap, /test-card-love/);
+
+  // The wishes page keeps the promise in its title and is indexable; its raw template is not.
+  assert.match(seoHomeHtml, /href="\/wishes"/);
+  assert.equal(seoLd["@graph"].find((node) => node["@type"] === "WebSite").name, "拾光貓語");
+  const wishesRes = await invokeHandler(handler, { url: "/wishes" });
+  assert.equal(wishesRes.status, 200);
+  assert.equal(wishesRes.headers["x-robots-tag"], undefined);
+  const wishesHtml = wishesRes.text();
+  assert.equal(new Set(wishesHtml.match(/<li><span>[^<]+<\/span><\/li>/g)).size, 60);
+  assert.match(wishesHtml, /<link rel="canonical" href="http:\/\/localhost:3210\/wishes" \/>/);
+  assert.match(wishesHtml, /匿名統計說明[\s\S]*ops\/event/);
+  assert.doesNotMatch(wishesHtml, /__[A-Z_]+__/);
+  assert.equal((await invokeHandler(handler, { url: "/wishes.html" })).headers["x-robots-tag"], "noindex");
+
+  // HEAD answers like GET without counting a visit, versioned code is cacheable, unknown pages lead home.
+  const countVisits = () => store.db.prepare("select count(*) as n from analytics_events where event_type='studio_visit'").get().n;
+  const visitsBefore = countVisits();
+  for (const url of ["/", "/wishes", "/c/demo", "/robots.txt"]) {
+    assert.equal((await invokeHandler(handler, { method: "HEAD", url })).status, 200, url);
+  }
+  assert.equal(countVisits(), visitsBefore);
+  const pinned = /\/styles\/card\.css\?v=\w+/.exec(seoHomeHtml)[0];
+  assert.match((await invokeHandler(handler, { url: pinned })).headers["cache-control"], /immutable/);
+  assert.match((await invokeHandler(handler, { url: "/styles/card.css" })).headers["cache-control"], /no-store/);
+  assert.equal((await invokeHandler(handler, { url: "/favicon.ico" })).headers["content-type"], "image/x-icon");
+  assert.match((await invokeHandler(handler, { url: "/indexnow.txt" })).text(), /^[a-f0-9]{32}$/);
+  const missingPage = await invokeHandler(handler, { url: "/nope" });
+  assert.equal(missingPage.status, 404);
+  assert.match(missingPage.text(), /name="robots" content="noindex"/);
   assert.match((await invokeHandler(handler, { url: "/llms.txt" })).text(), /30 天/);
 
   // 7. Unlock Permanent Seal via foreverCode

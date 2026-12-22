@@ -40,10 +40,19 @@ const MIME_TYPES = {
   ".m4v": "video/mp4",
   ".mov": "video/quicktime",
   ".webm": "video/webm",
-  ".ico": "image/x-icon"
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8"
 };
 
-// Crawler-facing files. Only the studio home and the public demo card are listed;
+// Indexable pages and the day their copy last changed. Update the date when the text changes.
+const PAGES = { "/": "2026-12-22", "/wishes": "2026-12-22", "/c/demo": "2026-12-22" };
+
+// Other public pages reuse the home page's anonymous counter and its notice.
+const STATS_BLOCK = /<!-- brad-stats -->[\s\S]*<!-- end-stats -->/.exec(
+  fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8")
+)[0];
+
+// Crawler-facing files. Only the studio home, the wishes page and the public demo card are listed;
 // personal cards (/c/:slug) are reachable by link only and answer with noindex.
 function publicTextFile(pathname, origin) {
   if (pathname === "/robots.txt") {
@@ -59,8 +68,7 @@ Sitemap: ${origin}/sitemap.xml
   if (pathname === "/sitemap.xml") {
     return ["application/xml; charset=utf-8", `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
-  <url><loc>${origin}/c/demo</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+${Object.entries(PAGES).map(([page, day]) => `  <url><loc>${origin}${page}</loc><lastmod>${day}</lastmod></url>`).join("\n")}
 </urlset>
 `];
   }
@@ -80,6 +88,7 @@ Sitemap: ${origin}/sitemap.xml
 ## 頁面
 
 - [卡片製作工坊](${origin}/): 六步驟製卡、保存方式、常見問題
+- [生日祝福語 60 句](${origin}/wishes): 依對象分八類的祝福語全文、三段式寫信法、示範信
 - [示範卡](${origin}/c/demo): 完整體驗開信、吹蠟燭、相冊、信件與拆禮物
 
 ## 作者
@@ -279,6 +288,9 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
       const origin = configuredPublicOrigin || `${proto}://${host}`;
       const urlObj = new URL(req.url || "/", origin);
       const pathname = urlObj.pathname;
+      // Link checkers and crawlers send HEAD; Node leaves the body out of the reply.
+      const isProbe = req.method === "HEAD";
+      if (isProbe && !pathname.startsWith("/api/")) req.method = "GET";
 
       // 1. Health & Admin Authentication / Dashboard APIs
       if (req.method === "GET" && pathname === "/api/health") {
@@ -915,10 +927,10 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           res.end(textFile[1]);
           return;
         }
-        if (pathname === "/") {
+        if (pathname === "/" && !isProbe) {
           logVisitorEvent("studio_visit");
         }
-        const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+        const relPath = pathname === "/" ? "index.html" : pathname === "/wishes" ? "wishes.html" : pathname.replace(/^\/+/, "");
         const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, "");
         const fullPath = path.join(PUBLIC_DIR, safePath);
         if (fullPath.startsWith(PUBLIC_DIR) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
@@ -927,27 +939,37 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             const html = fs
               .readFileSync(fullPath, "utf8")
               .replaceAll("__ASSET_VER__", ASSET_VERSION)
+              .replace("__STATS__", () => STATS_BLOCK)
               .replaceAll("__ORIGIN__", escapeAttr(origin));
             res.writeHead(200, {
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": "no-store, no-cache, must-revalidate",
               // Raw templates (/card.html, /admin.html, /index.html) are not pages in their own right.
-              ...(pathname === "/" ? {} : { "X-Robots-Tag": "noindex" })
+              ...(PAGES[pathname] ? {} : { "X-Robots-Tag": "noindex" })
             });
             res.end(html);
             return;
           }
           const isCodeAsset = ext === ".css" || ext === ".js" || ext === ".mjs";
+          // A URL carrying the current version never changes content, so it can be kept for good.
+          const isPinned = isCodeAsset && urlObj.searchParams.get("v") === ASSET_VERSION;
           serveFileWithRange(
             req,
             res,
             fullPath,
-            isCodeAsset ? "no-store, no-cache, must-revalidate" : "public, max-age=86400"
+            isPinned
+              ? "public, max-age=31536000, immutable"
+              : isCodeAsset ? "no-store, no-cache, must-revalidate" : "public, max-age=86400"
           );
           return;
         }
       }
 
+      if (req.method === "GET" && !/^\/(api|media)\//.test(pathname)) {
+        res.writeHead(404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
+        res.end(`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="robots" content="noindex" /><title>找不到這個頁面｜拾光貓語</title><link rel="stylesheet" href="/styles/studio.css?v=${ASSET_VERSION}" /></head><body><main class="st-reading"><section class="st-card st-about"><h1 class="st-about-title">找不到這個頁面</h1><p>連結可能打錯了。</p><p><a class="st-btn st-btn-primary" href="/">做一張生日卡片</a></p></section></main></body></html>`);
+        return;
+      }
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not Found");
     } catch (err) {

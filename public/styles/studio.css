@@ -527,3 +527,22 @@ html, body {
 .st-faq details { border-top: 1px solid var(--st-border); }
 .st-faq summary { cursor: pointer; font-weight: 700; padding: 11px 0; min-height: 44px; }
 .st-faq details p { margin: 0 0 12px; }
+
+/* Public reading page (/wishes) */
+.st-hint { margin: 8px 0 0; font-size: 14px; line-height: 1.7; color: var(--st-muted); }
+.st-hint a { color: var(--st-accent); font-weight: 600; }
+.st-reading { max-width: 820px; margin: 0 auto; padding: 24px 16px 40px; display: grid; gap: 18px; }
+.st-reading > * { min-width: 0; }
+.st-reading .st-card { scroll-margin-top: 84px; }
+.st-reading .st-btn { min-height: 44px; font-size: 14px; }
+.st-reading a.st-btn { color: var(--st-ink); }
+.st-reading a.st-btn-primary { color: #fff; }
+.st-wish-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.st-about .st-wishes { list-style: none; padding: 0; }
+.st-wishes li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--st-border); }
+.st-wishes li span { min-width: 0; font-size: 16px; }
+.st-wishes .st-btn { flex-shrink: 0; }
+.st-about ol { margin: 8px 0; padding-left: 1.4em; }
+.st-about blockquote { margin: 8px 0; padding: 14px 18px; border-left: 3px solid var(--st-gold); background: var(--st-input-bg); font-size: 15px; line-height: 1.9; }
+.st-copied { position: fixed; left: 50%; bottom: 24px; z-index: 50; transform: translateX(-50%); margin: 0; padding: 11px 20px; border-radius: 999px; background: var(--st-ink); color: #fff; font-size: 14px; white-space: nowrap; }
+.st-copied:empty { display: none; }
