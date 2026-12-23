@@ -1224,8 +1224,11 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     if (cardRecord.requiresPasscode && !cardRecord.passcodeUnlocked && options.onVerifyPasscode) {
       const val = passcodeInput ? passcodeInput.value : "";
       const ok = await options.onVerifyPasscode(val);
-      if (!ok) {
-        if (passcodeErr) passcodeErr.style.display = "block";
+      if (ok !== true) {
+        if (passcodeErr) {
+          passcodeErr.textContent = ok?.error || "密碼不對喔，再試一次～";
+          passcodeErr.style.display = "block";
+        }
         return;
       }
       cardRecord.passcodeUnlocked = true;

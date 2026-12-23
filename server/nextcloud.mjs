@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import https from "node:https";
+import { resolveCardFile } from "./media-path.mjs";
 
 /**
  * Zero-dependency Nextcloud WebDAV Client & Keepsake Archiver
@@ -307,14 +308,8 @@ export function createNextcloudArchiver({ env = process.env, requestFn = rawHttp
     await uploadBuffer(`${cardFolder}/card-metadata.json`, Buffer.from(metaJson, "utf8"), "application/json; charset=utf-8");
     uploadedFiles.push("card-metadata.json");
 
-    // Helper to resolve /media/<cardId>/<filename> on local disk
-    const resolveLocalMedia = (mediaUrl) => {
-      if (!mediaUrl || !String(mediaUrl).startsWith("/media/")) return null;
-      const parts = String(mediaUrl).split("/").filter(Boolean);
-      if (parts.length !== 3) return null;
-      const fp = path.join(uploadsDir, path.basename(parts[1]), path.basename(parts[2]));
-      return fs.existsSync(fp) ? fp : null;
-    };
+    // Only this card's own uploads are archived
+    const resolveLocalMedia = (mediaUrl) => resolveCardFile(mediaUrl, { uploadsDir, cardId: card.id });
 
     // 4. Original Uploaded Photos
     if (Array.isArray(p.photos) && p.photos.length > 0) {

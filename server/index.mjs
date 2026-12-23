@@ -10,6 +10,8 @@ import { compileOfflineCapsuleHtml } from "./capsule.mjs";
 import { ensureDemoCard, isDemoSlug, buildDynamicDemoCard } from "./demo-seed.mjs";
 import { createNextcloudArchiver } from "./nextcloud.mjs";
 import { createAdminAuth } from "./admin-auth.mjs";
+import { createCardAccess } from "./card-access.mjs";
+import { resolveCardFile } from "./media-path.mjs";
 import { getTheme } from "../public/js/themes.mjs";
 import { getTodayDateParts } from "../public/js/presets.mjs";
 
@@ -213,6 +215,11 @@ function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=
   fs.createReadStream(filePath).pipe(res);
 }
 
+// What a passcode card may say about itself before it is unlocked
+function lockedHeadline(payload) {
+  return `給 ${payload.recipientName || "妳"} 的專屬驚喜信封`;
+}
+
 function escapeAttr(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -242,6 +249,7 @@ const ASSET_VERSION = computeAssetVersion(PUBLIC_DIR);
 export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextcloudRequestFn } = {}) {
   const store = createCardStore({ dataDir });
   const adminAuth = createAdminAuth({ dataDir, env });
+  const cardAccess = createCardAccess({ store });
   const nextcloud = createNextcloudArchiver({
     env,
     ...(nextcloudRequestFn ? { requestFn: nextcloudRequestFn } : {})
@@ -537,20 +545,20 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         });
 
         const moveStagedFile = (stagingId) => {
-          if (!stagingId || typeof stagingId !== "string") return null;
-          const cleanName = path.basename(stagingId);
-          const src = path.join(store.stagingDir, cleanName);
-          if (!fs.existsSync(src)) return null;
-          const dest = path.join(created.cardMediaDir, cleanName);
-          fs.renameSync(src, dest);
-          return `/media/${created.id}/${cleanName}`;
+          // Only names that /api/uploads hands out: one plain file with a known media extension
+          if (typeof stagingId !== "string" || !/^[\w-]+\.[a-z0-9]+$/.test(stagingId)) return null;
+          if (!ALLOWED_MEDIA_EXTS.has(path.extname(stagingId))) return null;
+          const src = path.join(store.stagingDir, stagingId);
+          if (!fs.statSync(src, { throwIfNoEntry: false })?.isFile()) return null;
+          fs.renameSync(src, path.join(created.cardMediaDir, stagingId));
+          return `/media/${created.id}/${stagingId}`;
         };
 
         // Process photos
         const finalPhotos = [];
         if (Array.isArray(input.photos)) {
           for (const p of input.photos.slice(0, 12)) {
-            const mediaUrl = p.stagingId ? moveStagedFile(p.stagingId) : p.url;
+            const mediaUrl = moveStagedFile(p?.stagingId);
             if (mediaUrl) {
               finalPhotos.push({
                 url: mediaUrl,
@@ -564,9 +572,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         // Process video
         let finalVideo = null;
         if (input.video) {
-          const videoUrl = input.video.stagingId
-            ? moveStagedFile(input.video.stagingId)
-            : input.video.url;
+          const videoUrl = moveStagedFile(input.video.stagingId);
           if (videoUrl) {
             finalVideo = {
               url: videoUrl,
@@ -637,7 +643,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           foreverCode: created.foreverCode,
           manageToken: created.manageToken,
           qrSvg
-        });
+        }, cardAccess.unlockCookie(req, store.getCardBySlug(created.slug).card));
         return;
       }
 
@@ -681,7 +687,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
                 themeId: c.payload.themeId,
                 recipientName: c.payload.recipientName,
                 celebrationDate: c.payload.celebrationDate,
-                headline: `給 ${c.payload.recipientName || "妳"} 的專屬驚喜信封`,
+                headline: lockedHeadline(c.payload),
                 passcodeHint: c.payload.passcodeHint,
                 musicStyle: c.payload.musicStyle
               }
@@ -711,11 +717,18 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           }
           const card = found.card;
           // Accept the passcode itself, a remembered unlock token from an earlier visit, or the creator's manage token
-          const granted =
+          let granted =
             !card.requiresPasscode ||
-            (body.passcode !== undefined && store.verifyCardPasscode(card, body.passcode)) ||
             (body.unlockToken !== undefined && store.verifyUnlockToken(card, body.unlockToken)) ||
             (body.manageToken !== undefined && store.isCardOwner(card, body.manageToken));
+          if (!granted) {
+            const attempt = cardAccess.checkPasscode(req, card, body.passcode);
+            if (attempt.waitMinutes) {
+              sendJson(res, 429, { error: `試太多次了，請約 ${attempt.waitMinutes} 分鐘後再試` });
+              return;
+            }
+            granted = attempt.granted;
+          }
           if (!granted) {
             sendJson(res, 403, { error: "Invalid passcode" });
             return;
@@ -725,7 +738,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             payload: card.payload,
             voucherClaims: card.voucherClaims || {},
             unlockToken: store.issueUnlockToken(card)
-          });
+          }, { "Cache-Control": "no-store", ...cardAccess.unlockCookie(req, card) });
           return;
         }
 
@@ -785,6 +798,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             return;
           }
 
+          const target = store.getCardBySlug(slug);
+          if (target.status === "ok" && !cardAccess.isUnlocked(req, target.card)) {
+            sendJson(res, 403, { error: "請先輸入開信密碼" });
+            return;
+          }
+
           if (body && body.voucherIndex !== undefined) {
             const claimed = store.claimVoucher(slug, body.voucherIndex);
             if (claimed.status !== "ok") {
@@ -834,6 +853,11 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
               res.end("Card not found or expired");
               return;
             }
+            if (!cardAccess.isUnlocked(req, found.card)) {
+              res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+              res.end("這張卡片有開信密碼。請先打開卡片輸入密碼，再下載收藏檔。");
+              return;
+            }
             targetCard = found.card;
           }
           const html = compileOfflineCapsuleHtml({
@@ -848,6 +872,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           const fileLabel = encodeURIComponent(`${recipient}-生日收藏卡.html`);
           res.writeHead(200, {
             "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "private, no-store",
             "Content-Disposition": `attachment; filename="birthday-card.html"; filename*=UTF-8''${fileLabel}`
           });
           res.end(html);
@@ -859,11 +884,11 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
       if (req.method === "GET" && pathname.startsWith("/media/")) {
         const parts = pathname.slice("/media/".length).split("/").filter(Boolean);
         if (parts.length === 2) {
-          const cardId = path.basename(parts[0]);
-          const filename = path.basename(parts[1]);
-          const mediaPath = path.join(store.uploadsDir, cardId, filename);
-          serveFileWithRange(req, res, mediaPath, "public, max-age=86400");
-          return;
+          const mediaPath = resolveCardFile(pathname, { uploadsDir: store.uploadsDir, cardId: parts[0] });
+          if (mediaPath) {
+            serveFileWithRange(req, res, mediaPath, "public, max-age=86400");
+            return;
+          }
         }
       }
 
@@ -884,8 +909,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           if (found.status === "ok") {
             const p = found.card.payload;
             const th = getTheme(p.themeId);
-            ogTitle = p.headline || `祝 ${p.recipientName || "你"} 生日快樂 ✨`;
-            ogDesc = p.subtitle || "輕觸封蠟印章，開啟專屬生日回憶與驚喜禮物 🐾";
+            // A passcode card previews the same sealed-envelope line its own page shows before unlocking
+            const locked = found.card.requiresPasscode;
+            ogTitle = locked
+              ? lockedHeadline(p)
+              : p.headline || `祝 ${p.recipientName || "你"} 生日快樂 ✨`;
+            ogDesc = (!locked && p.subtitle) || "輕觸封蠟印章，開啟專屬生日回憶與驚喜禮物 🐾";
             ogImage = `${origin}${th.assets.hero}`;
           }
         }

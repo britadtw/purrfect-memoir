@@ -138,6 +138,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
+      if (vRes.status === 429) return { blocked: (await vRes.json()).error };
       if (!vRes.ok) return null;
       return vRes.json();
     }
@@ -165,6 +166,7 @@
         onVerifyPasscode: async (code) => {
           const unlocked = await verifyCard({ passcode: code });
           if (!unlocked) return false;
+          if (unlocked.blocked) return { error: unlocked.blocked };
           applyUnlocked(cardRecord, unlocked);
           mountCard(cardRecord, { skipEnvelope: true });
           return true;

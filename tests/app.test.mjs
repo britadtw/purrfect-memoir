@@ -164,6 +164,7 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   });
   assert.equal(okVerify.status, 200);
   const unlockedData = okVerify.json();
+  const unlockCookie = okVerify.headers["set-cookie"].split(";")[0];
   assert.equal(unlockedData.payload.letterBody, "這是專屬於妳的生日信！");
   assert.ok(unlockedData.payload.video.url.startsWith("/media/"));
 
@@ -180,7 +181,8 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   // 6. Dynamic Open Graph HTML injection on /c/:slug
   const ogRes = await invokeHandler(handler, { url: "/c/test-card-love" });
   assert.equal(ogRes.status, 200);
-  assert.ok(ogRes.text().includes("祝最愛的老婆生日快樂"));
+  assert.ok(ogRes.text().includes("給 老婆大人 的專屬驚喜信封"));
+  assert.ok(!ogRes.text().includes("祝最愛的老婆生日快樂"));
 
   // 6b. Search visibility: the studio and demo card are public, personal cards are link-only
   assert.equal(ogRes.headers["x-robots-tag"], "noindex");
@@ -257,7 +259,7 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   assert.equal(afterPerm.isPermanent, true);
 
   // 8. Compile Offline Single-File Time Capsule HTML
-  const capRes = await invokeHandler(handler, { url: "/api/cards/test-card-love/capsule" });
+  const capRes = await invokeHandler(handler, { url: "/api/cards/test-card-love/capsule", headers: { Cookie: unlockCookie } });
   assert.equal(capRes.status, 200);
   const capHtml = capRes.text();
   assert.ok(capHtml.includes("永久時光膠囊珍藏版"));
@@ -268,7 +270,7 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   const claimRes = await invokeHandler(handler, {
     method: "POST",
     url: "/api/cards/test-card-love/claim",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Cookie: unlockCookie },
     body: { voucherIndex: 0 }
   });
   assert.equal(claimRes.status, 200);

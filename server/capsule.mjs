@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getTheme } from "../public/js/themes.mjs";
+import { resolveCardFile } from "./media-path.mjs";
 
 function stripEsmSyntax(code) {
   return code
@@ -53,16 +54,8 @@ export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
   const embeddedBlobs = {};
   for (const url of urlsToEmbed) {
     if (!url || typeof url !== "string") continue;
-    let diskPath = null;
-    if (url.startsWith("/assets/")) {
-      diskPath = path.join(publicDir, url.replace(/^\//, ""));
-    } else if (url.startsWith("/media/")) {
-      const parts = url.split("/").filter(Boolean); // ["media", cardId, filename]
-      if (parts.length === 3) {
-        diskPath = path.join(uploadsDir, parts[1], path.basename(parts[2]));
-      }
-    }
-    if (diskPath && fs.existsSync(diskPath)) {
+    const diskPath = resolveCardFile(url, { publicDir, uploadsDir, cardId: card.id });
+    if (diskPath) {
       const buf = fs.readFileSync(diskPath);
       const mime = guessMime(diskPath);
       embeddedBlobs[url] = {
