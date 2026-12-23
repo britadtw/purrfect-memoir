@@ -983,6 +983,38 @@
   color: var(--c-muted);
 }
 
+.pm-video-help {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: 16px;
+  text-align: center;
+}
+
+.pm-video-help p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--c-ink);
+}
+
+.pm-video-help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pm-video-help-actions .pm-pill-btn {
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.pm-video-help[hidden],
+.pm-video-help [hidden] {
+  display: none;
+}
+
 /* ================= ACT V: STATIONERY LETTER ================= */
 .pm-letter-paper {
   position: relative;

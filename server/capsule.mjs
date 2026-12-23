@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { getTheme } from "../public/js/themes.mjs";
 import { resolveCardFile } from "./media-path.mjs";
 
@@ -21,7 +22,58 @@ function guessMime(filePath) {
   return "image/jpeg";
 }
 
-export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
+// A video can be hundreds of MB, so files are read and encoded piece by piece while the page is being sent.
+// Loading everything first would take over 1 GB of memory and stop the site for everyone.
+// The piece size is a multiple of 3, so the Base64 of each piece stands on its own.
+const PIECE_BYTES = 3 * 256 * 1024;
+
+function openTag({ url, mime }) {
+  const safeUrl = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return `  <script type="text/plain" data-file="${safeUrl}" data-mime="${mime}">`;
+}
+const CLOSE_TAG = "</script>\n";
+
+async function* readPieces({ path: filePath, size }) {
+  const handle = await fs.promises.open(filePath);
+  try {
+    for (let at = 0; at < size; ) {
+      const piece = Buffer.allocUnsafe(Math.min(PIECE_BYTES, size - at));
+      for (let filled = 0; filled < piece.length; ) {
+        const { bytesRead } = await handle.read(piece, filled, piece.length - filled, at + filled);
+        if (!bytesRead) throw new Error(`File became shorter while it was being exported: ${filePath}`);
+        filled += bytesRead;
+      }
+      yield piece;
+      at += piece.length;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+// The total size is known before anything is read, so downloads can show how much is left.
+function streamable(head, files, tail) {
+  const size = files.reduce((sum, file) => {
+    const tags = Buffer.byteLength(openTag(file)) + CLOSE_TAG.length;
+    const whole = Math.floor(file.size / PIECE_BYTES);
+    const rest = file.size % PIECE_BYTES;
+    return sum + whole * (tags + (PIECE_BYTES / 3) * 4) + (rest ? tags + Math.ceil(rest / 3) * 4 : 0);
+  }, Buffer.byteLength(head) + Buffer.byteLength(tail));
+
+  async function* pieces() {
+    yield Buffer.from(head);
+    for (const file of files) {
+      for await (const piece of readPieces(file)) {
+        yield Buffer.from(openTag(file) + piece.toString("base64") + CLOSE_TAG);
+      }
+    }
+    yield Buffer.from(tail);
+  }
+  return { size, stream: () => Readable.from(pieces(), { objectMode: false }) };
+}
+
+// Gives { size, stream() }: the whole card as one HTML file that opens without a network.
+export function buildOfflineCapsule({ card, publicDir, uploadsDir }) {
   const payload = card.payload || {};
   const theme = getTheme(payload.themeId);
 
@@ -51,18 +103,10 @@ export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
     urlsToEmbed.add(payload.video.url);
   }
 
-  const embeddedBlobs = {};
+  const files = [];
   for (const url of urlsToEmbed) {
-    if (!url || typeof url !== "string") continue;
     const diskPath = resolveCardFile(url, { publicDir, uploadsDir, cardId: card.id });
-    if (diskPath) {
-      const buf = fs.readFileSync(diskPath);
-      const mime = guessMime(diskPath);
-      embeddedBlobs[url] = {
-        mime,
-        b64: buf.toString("base64")
-      };
-    }
+    if (diskPath) files.push({ url, path: diskPath, mime: guessMime(diskPath), size: fs.statSync(diskPath).size });
   }
 
   const safeTitle = String(payload.headline || `祝 ${payload.recipientName || "妳"} 生日快樂`)
@@ -77,9 +121,7 @@ export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
     voucherClaims: card.voucherClaims || {}
   }).replace(/<\/script/gi, "<\\/script");
 
-  const safeBlobsJson = JSON.stringify(embeddedBlobs).replace(/<\/script/gi, "<\\/script");
-
-  return `<!DOCTYPE html>
+  const head = `<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
@@ -92,23 +134,30 @@ export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
 </head>
 <body>
   <div id="capsule-root"></div>
-  <script type="module">
+`;
+
+  const tail = `  <script type="module">
     ${themesJs}
     ${audioJs}
     ${posterJs}
     ${engineJs}
 
-    const RAW_BLOBS = ${safeBlobsJson};
     const CARD_DATA = ${safeCardJson};
 
-    // Reconstruct Object URLs from Base64 so both HD photos and large videos play smoothly offline forever
-    const assetMap = {};
-    for (const [origUrl, entry] of Object.entries(RAW_BLOBS)) {
-      const bin = atob(entry.b64);
+    // Every file sits in the page as pieces of Base64. Turn them back into Object URLs one piece at a time,
+    // so HD photos and large videos play offline without needing several copies in memory.
+    const pieces = {};
+    for (const el of document.querySelectorAll("script[data-file]")) {
+      const bin = atob(el.textContent);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: entry.mime });
-      assetMap[origUrl] = URL.createObjectURL(blob);
+      const file = (pieces[el.dataset.file] ||= { mime: el.dataset.mime, blobs: [] });
+      file.blobs.push(new Blob([bytes]));
+      el.remove();
+    }
+    const assetMap = {};
+    for (const [origUrl, { mime, blobs }] of Object.entries(pieces)) {
+      assetMap[origUrl] = URL.createObjectURL(new Blob(blobs, { type: mime }));
     }
 
     mountBirthdayCard(document.getElementById("capsule-root"), CARD_DATA, {
@@ -118,4 +167,6 @@ export function compileOfflineCapsuleHtml({ card, publicDir, uploadsDir }) {
   </script>
 </body>
 </html>`;
+
+  return streamable(head, files, tail);
 }

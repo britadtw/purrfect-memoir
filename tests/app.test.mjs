@@ -264,7 +264,7 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   const capHtml = capRes.text();
   assert.ok(capHtml.includes("永久時光膠囊珍藏版"));
   assert.ok(capHtml.includes("這是專屬於妳的生日信！"));
-  assert.ok(capHtml.includes("RAW_BLOBS"));
+  assert.ok(capHtml.includes('data-file="/media/'));
 
   // 9. Voucher redemption records timestamp and persists across card reloads
   const claimRes = await invokeHandler(handler, {

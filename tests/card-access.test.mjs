@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { compileOfflineCapsuleHtml } from "../server/capsule.mjs";
+import { text } from "node:stream/consumers";
+import { buildOfflineCapsule } from "../server/capsule.mjs";
 import { resolveCardFile } from "../server/media-path.mjs";
 import { startApp } from "./start-app.mjs";
 
@@ -76,7 +77,7 @@ test("A card record that already holds an outside path exposes nothing", async (
     assert.equal(resolveCardFile(url, { publicDir: PUBLIC_DIR, uploadsDir: store.uploadsDir, cardId: created.id }), null, url);
   }
   const { card } = store.getCardBySlug("old-record");
-  const html = compileOfflineCapsuleHtml({ card, publicDir: PUBLIC_DIR, uploadsDir: store.uploadsDir });
+  const html = await text(buildOfflineCapsule({ card, publicDir: PUBLIC_DIR, uploadsDir: store.uploadsDir }).stream());
   assert.ok(!filesInside(html).some((f) => /^SQLite format 3|"name": "purrfect-memoir"/.test(f)));
 
   await send("/api/cards/old-record/permanent", { foreverCode: created.foreverCode });

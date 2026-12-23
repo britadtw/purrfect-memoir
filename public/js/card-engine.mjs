@@ -558,6 +558,14 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
                    <video controls playsinline preload="metadata" data-role="card-video" src="${escapeHtml(resolveAssetUrl(video.url))}"></video>
                  </div>
                  ${video.caption ? `<p class="pm-video-caption">${escapeHtml(video.caption)}</p>` : ""}
+                 <div class="pm-video-help" data-role="video-help" hidden>
+                   <p data-role="video-help-text" role="status"></p>
+                   <div class="pm-video-help-actions">
+                     <button type="button" class="pm-pill-btn" data-role="video-skip">先看後面的信</button>
+                     <button type="button" class="pm-pill-btn" data-role="video-retry">再試一次</button>
+                     <a class="pm-pill-btn" data-role="video-download" href="${escapeHtml(resolveAssetUrl(video.url))}" download="${escapeHtml(`生日影片${/\.\w+$/.exec(video.url)?.[0] || ""}`)}">下載影片</a>
+                   </div>
+                 </div>
                </section>
                ${renderOutsideArrowHtml("video", unlockState.video)}
              </div>`
@@ -883,6 +891,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
 
   // Section & Chapter Gate References
   const polaroidSection = stage.querySelector('[data-role="polaroid-section"]');
+  const videoSection = stage.querySelector('[data-role="video-section"]');
   const letterSection = stage.querySelector('[data-role="letter-section"]');
   const letterFocusZone = stage.querySelector('[data-role="letter-focus-zone"]');
   const giftSection = stage.querySelector('[data-role="gift-section"]');
@@ -900,6 +909,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
   let sectionObserver = null;
   let focusCueObserver = null;
   let bottomScrollCleanup = null;
+  let videoGate = null;
 
   function notifyUnlockChange() {
     if (onUnlockProgress) {
@@ -939,6 +949,9 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
           singlePhotoTimer = setTimeout(() => completeChapter("polaroid"), 1600);
         }
       });
+    } else if (chKey === "video") {
+      if (focusCueObserver) focusCueObserver.observe(secEl);
+      videoGate?.unlocked();
     } else if (chKey === "letter") {
       if (letterObserver && letterState === "idle") {
         letterObserver.observe(letterFocusZone || letterSection);
@@ -1144,6 +1157,8 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
               clearTimeout(singlePhotoTimer);
               singlePhotoTimer = setTimeout(() => completeChapter("polaroid"), 1600);
             }
+          } else if (role === "video-section") {
+            videoGate?.reached();
           } else if (role === "gift-section") {
             const uBtn = stage.querySelector('[data-role="unbox-btn"]');
             if (uBtn && uBtn.getAttribute("data-unbox-step") === "0") {
@@ -1156,6 +1171,9 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     );
     if (polaroidSection && isChapterUnlocked(polaroidSection)) {
       focusCueObserver.observe(polaroidSection);
+    }
+    if (videoSection && isChapterUnlocked(videoSection)) {
+      focusCueObserver.observe(videoSection);
     }
     if (giftSection && isChapterUnlocked(giftSection)) {
       focusCueObserver.observe(giftSection);
@@ -1491,6 +1509,77 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
       musicBox.resumeAfterVideo();
       if (!unlockState.video) completeChapter("video");
     });
+    videoGate = createVideoGate(videoEl);
+  }
+
+  // The letter and gift wait behind the video, so a video this device cannot play must never keep them locked:
+  // a failed video opens the next chapter by itself, and one that never gets going offers a way past it.
+  function createVideoGate(el) {
+    const section = videoSection;
+    const help = section.querySelector('[data-role="video-help"]');
+    const helpText = section.querySelector('[data-role="video-help-text"]');
+    const skipBtn = section.querySelector('[data-role="video-skip"]');
+    const retryBtn = section.querySelector('[data-role="video-retry"]');
+    const downloadLink = section.querySelector('[data-role="video-download"]');
+    let failed = false;
+    let stillTimer = null;
+
+    const showHelp = (text) => {
+      helpText.textContent = text;
+      skipBtn.hidden = failed;
+      retryBtn.hidden = !failed;
+      downloadLink.hidden = !failed;
+      help.hidden = false;
+    };
+    const openNext = () => {
+      if (!unlockState.video && isChapterUnlocked(section)) completeChapter("video");
+    };
+    const fail = (text) => {
+      failed = true;
+      clearTimeout(stillTimer);
+      showHelp(text);
+      openNext();
+    };
+    // Starts once the viewer reaches the video and starts over whenever the picture moves,
+    // so it only runs out while nothing is playing
+    const waitForPicture = () => {
+      clearTimeout(stillTimer);
+      if (failed || unlockState.video || !isChapterUnlocked(section)) return;
+      stillTimer = setTimeout(() => showHelp("影片播不出來，或想晚點再看？"), 10000);
+    };
+
+    el.addEventListener("error", () => {
+      musicBox.resumeAfterVideo();
+      fail("這支影片在這裡播不出來。可以先往下看信，或下載影片再看。");
+    });
+    el.addEventListener("timeupdate", () => {
+      if (!failed && el.currentTime > 1 && el.videoWidth === 0) {
+        fail("這支影片在這裡只有聲音、沒有畫面。可以先往下看信，或下載影片再看。");
+      } else if (!failed) {
+        if (el.currentTime > 0) help.hidden = true;
+        waitForPicture();
+      }
+    });
+    skipBtn.addEventListener("click", () => {
+      help.hidden = true;
+      openNext();
+      section.closest(".pm-chapter").querySelector(".pm-outside-arrow")?.click();
+    });
+    retryBtn.addEventListener("click", () => {
+      failed = false;
+      help.hidden = true;
+      el.load();
+    });
+
+    return {
+      reached: waitForPicture,
+      // The video may have failed while this chapter was still locked
+      unlocked: () => {
+        if (failed) openNext();
+        else if (!focusCueObserver) waitForPicture();
+      },
+      stop: () => clearTimeout(stillTimer)
+    };
   }
 
   // Voucher Redemption Confirmation Dialog & Persistence
@@ -1869,6 +1958,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
       if (letterObserver) letterObserver.disconnect();
       if (focusCueObserver) focusCueObserver.disconnect();
       if (bottomScrollCleanup) bottomScrollCleanup();
+      if (videoGate) videoGate.stop();
     }
   };
 }

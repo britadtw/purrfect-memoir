@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import https from "node:https";
+import { pipeline } from "node:stream";
 import { resolveCardFile } from "./media-path.mjs";
 
 /**
@@ -59,7 +60,8 @@ function rawHttpRequest(urlStr, { method = "GET", headers = {}, body = null, tim
       if (typeof body === "string" || Buffer.isBuffer(body)) {
         req.end(body);
       } else if (typeof body.pipe === "function") {
-        body.pipe(req);
+        // A file that cannot be read must end this request, not the whole server
+        pipeline(body, req, (err) => err && reject(err));
       } else {
         req.end();
       }
@@ -201,18 +203,21 @@ export function createNextcloudArchiver({ env = process.env, requestFn = rawHttp
     }
   }
 
-  async function uploadDiskFile(remoteFilePath, localFilePath, contentType = "application/octet-stream") {
-    const stat = fs.statSync(localFilePath);
+  async function uploadDiskFile(remoteFilePath, localFilePath) {
+    const { size } = fs.statSync(localFilePath);
+    await uploadStream(remoteFilePath, { size, stream: () => fs.createReadStream(localFilePath) });
+  }
+
+  async function uploadStream(remoteFilePath, { size, stream }, contentType = "application/octet-stream") {
     const url = await buildDavUrl(remoteFilePath);
-    const stream = fs.createReadStream(localFilePath);
     const res = await requestFn(url, {
       method: "PUT",
       headers: {
         Authorization: getAuthHeader(),
         "Content-Type": contentType,
-        "Content-Length": stat.size
+        "Content-Length": size
       },
-      body: stream,
+      body: stream(),
       timeoutMs: 300000
     });
     if (res.status < 200 || res.status >= 300) {
@@ -265,7 +270,7 @@ export function createNextcloudArchiver({ env = process.env, requestFn = rawHttp
     return lines.join("\n");
   }
 
-  async function archiveCardToNextcloud({ card, capsuleHtml, uploadsDir }) {
+  async function archiveCardToNextcloud({ card, capsule, uploadsDir }) {
     if (!isConfigured) {
       return { archived: false, skipped: true, reason: "Nextcloud 尚未設定" };
     }
@@ -285,9 +290,8 @@ export function createNextcloudArchiver({ env = process.env, requestFn = rawHttp
     const uploadedFiles = [];
 
     // 1. Standalone Permanent Offline Time Capsule HTML
-    const capsuleBuf = Buffer.from(capsuleHtml, "utf8");
     const capsuleName = `${safeRecipient}-生日時光膠囊-永久離線版.html`;
-    await uploadBuffer(`${cardFolder}/${capsuleName}`, capsuleBuf, "text/html; charset=utf-8");
+    await uploadStream(`${cardFolder}/${capsuleName}`, capsule, "text/html; charset=utf-8");
     uploadedFiles.push(capsuleName);
 
     // 2. Human-readable Birthday Letter TXT

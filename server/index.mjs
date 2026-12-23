@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { createCardStore } from "./db.mjs";
 import { renderBoutiqueQrSvg } from "./qrcode.mjs";
-import { compileOfflineCapsuleHtml } from "./capsule.mjs";
+import { buildOfflineCapsule } from "./capsule.mjs";
 import { ensureDemoCard, isDemoSlug, buildDynamicDemoCard } from "./demo-seed.mjs";
 import { createNextcloudArchiver } from "./nextcloud.mjs";
 import { createAdminAuth } from "./admin-auth.mjs";
@@ -269,14 +270,14 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
       return { archived: false, configured: false };
     }
     try {
-      const capsuleHtml = compileOfflineCapsuleHtml({
+      const capsule = buildOfflineCapsule({
         card,
         publicDir: PUBLIC_DIR,
         uploadsDir: store.uploadsDir
       });
       const ncRes = await nextcloud.archiveCardToNextcloud({
         card,
-        capsuleHtml,
+        capsule,
         uploadsDir: store.uploadsDir
       });
       if (ncRes.archived) {
@@ -886,7 +887,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             }
             targetCard = found.card;
           }
-          const html = compileOfflineCapsuleHtml({
+          const capsule = buildOfflineCapsule({
             card: targetCard,
             publicDir: PUBLIC_DIR,
             uploadsDir: store.uploadsDir
@@ -898,10 +899,14 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           const fileLabel = encodeURIComponent(`${recipient}-生日收藏卡.html`);
           res.writeHead(200, {
             "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": capsule.size,
             "Cache-Control": "private, no-store",
             "Content-Disposition": `attachment; filename="birthday-card.html"; filename*=UTF-8''${fileLabel}`
           });
-          res.end(html);
+          // A download that is cancelled halfway closes the files it was reading
+          pipeline(capsule.stream(), res, (err) => {
+            if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error("[Capsule Export Error]", err);
+          });
           return;
         }
       }
