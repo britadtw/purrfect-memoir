@@ -534,6 +534,30 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           return;
         }
 
+        // Uploads wait in staging until a card takes them. Publishing again after more editing finds the files
+        // already used in the creator's previous card, proven by its manage token.
+        const photos = Array.isArray(input.photos) ? input.photos.slice(0, 12) : [];
+        const wanted = new Set([...photos.map((p) => p?.stagingId), input.video?.stagingId, input.mainGift?.stagingId].filter(Boolean));
+        const previous = body.previous?.slug ? store.getCardBySlug(String(body.previous.slug)) : null;
+        const previousId = previous?.status === "ok" && store.isCardOwner(previous.card, body.previous.manageToken) ? previous.card.id : null;
+        const sources = new Map();
+        for (const stagingId of wanted) {
+          // Only names that /api/uploads hands out: one plain file with a known media extension
+          if (typeof stagingId !== "string" || !/^[\w-]+\.[a-z0-9]+$/.test(stagingId)) continue;
+          if (!ALLOWED_MEDIA_EXTS.has(path.extname(stagingId))) continue;
+          // The creator's own card comes first: its file names are visible to anyone who opened it, so a
+          // waiting upload with the same name may be someone else's.
+          const used = resolveCardFile(`/media/${previousId}/${stagingId}`, { uploadsDir: store.uploadsDir, cardId: previousId });
+          const staged = path.join(store.stagingDir, stagingId);
+          if (used) sources.set(stagingId, { source: used, isStaged: false });
+          else if (fs.statSync(staged, { throwIfNoEntry: false })?.isFile()) sources.set(stagingId, { source: staged, isStaged: true });
+        }
+        const missing = [...wanted].filter((stagingId) => !sources.has(stagingId));
+        if (missing.length) {
+          sendJson(res, 409, { error: `有 ${missing.length} 個照片或影片的檔案已經不在了，請移除後重新加入`, missing });
+          return;
+        }
+
         // Create card row & media folder first
         const created = store.createCard({
           preferredSlug: body.preferredSlug,
@@ -544,35 +568,39 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           isPermanent: false
         });
 
-        const moveStagedFile = (stagingId) => {
-          // Only names that /api/uploads hands out: one plain file with a known media extension
-          if (typeof stagingId !== "string" || !/^[\w-]+\.[a-z0-9]+$/.test(stagingId)) return null;
-          if (!ALLOWED_MEDIA_EXTS.has(path.extname(stagingId))) return null;
-          const src = path.join(store.stagingDir, stagingId);
-          if (!fs.statSync(src, { throwIfNoEntry: false })?.isFile()) return null;
-          fs.renameSync(src, path.join(created.cardMediaDir, stagingId));
-          return `/media/${created.id}/${stagingId}`;
-        };
+        const files = {}; // stagingId -> this card's own address for it
+        for (const [stagingId, { source, isStaged }] of sources) {
+          const target = path.join(created.cardMediaDir, stagingId);
+          if (isStaged) {
+            fs.renameSync(source, target);
+          } else {
+            // A hard link takes no extra space, and either card can be deleted without touching the other
+            try {
+              fs.linkSync(source, target);
+            } catch (_) {
+              fs.copyFileSync(source, target);
+            }
+          }
+          files[stagingId] = `/media/${created.id}/${stagingId}`;
+        }
 
         // Process photos
         const finalPhotos = [];
-        if (Array.isArray(input.photos)) {
-          for (const p of input.photos.slice(0, 12)) {
-            const mediaUrl = moveStagedFile(p?.stagingId);
-            if (mediaUrl) {
-              finalPhotos.push({
-                url: mediaUrl,
-                caption: String(p.caption || "").slice(0, 140),
-                dateTag: String(p.dateTag || "").slice(0, 32)
-              });
-            }
+        for (const p of photos) {
+          const mediaUrl = files[p?.stagingId];
+          if (mediaUrl) {
+            finalPhotos.push({
+              url: mediaUrl,
+              caption: String(p.caption || "").slice(0, 140),
+              dateTag: String(p.dateTag || "").slice(0, 32)
+            });
           }
         }
 
         // Process video
         let finalVideo = null;
         if (input.video) {
-          const videoUrl = moveStagedFile(input.video.stagingId);
+          const videoUrl = files[input.video.stagingId];
           if (videoUrl) {
             finalVideo = {
               url: videoUrl,
@@ -582,10 +610,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         }
 
         // Process mainGift optional image
-        let giftImageUrl = "";
-        if (input.mainGift?.stagingId) {
-          giftImageUrl = moveStagedFile(input.mainGift.stagingId) || "";
-        }
+        const giftImageUrl = files[input.mainGift?.stagingId] || "";
 
         const cleanPayload = {
           presetId: String(input.presetId || "custom").slice(0, 24),
@@ -642,6 +667,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           isPermanent: created.isPermanent,
           foreverCode: created.foreverCode,
           manageToken: created.manageToken,
+          files,
           qrSvg
         }, cardAccess.unlockCookie(req, store.getCardBySlug(created.slug).card));
         return;

@@ -5,9 +5,11 @@ import { PRESET_ROLES, buildPresetPayload, getTodayDateParts } from "./presets.m
 const state = {
   presetId: "wife",
   themeId: "our-two-cats",
-  photos: [], // { uid, localUrl, stagingId, uploading, progress, caption, dateTag }
-  video: null, // { localUrl, stagingId, uploading, progress, name, caption }
-  giftImage: null, // { localUrl, stagingId, uploading }
+  // `file` is kept so it can be uploaded again if the server has already cleared the waiting copy
+  photos: [], // { uid, localUrl, file, stagingId, uploading, progress, caption, dateTag }
+  video: null, // { localUrl, file, stagingId, uploading, progress, name, caption }
+  giftImage: null, // { localUrl, file, stagingId, uploading }
+  lastPublished: null, // { slug, manageToken }: the next publish reuses this card's files
   vouchers: []
 };
 
@@ -615,6 +617,7 @@ async function handlePhotoFiles(fileList) {
 
     try {
       const optimized = isHeic ? rawFile : await optimizeImageFile(rawFile);
+      item.file = optimized;
       const uploaded = await uploadFileWithProgress(optimized, (pct) => {
         item.progress = pct;
         updatePhotoProgressUI(item.uid, pct);
@@ -645,6 +648,7 @@ async function handleVideoFile(file) {
 
   state.video = {
     localUrl,
+    file,
     stagingId: null,
     uploading: true,
     progress: 0,
@@ -702,6 +706,42 @@ function renderVouchers() {
     });
     container.appendChild(row);
   });
+}
+
+// Publishes the draft. Anything the server says it no longer has is uploaded again, then it tries once more.
+async function publishDraft(onStatus) {
+  const uploads = () => [...state.photos, state.video, state.giftImage].filter(Boolean);
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch("/api/cards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        preferredSlug: document.getElementById("preferredSlug").value.trim(),
+        foreverCode: document.getElementById("foreverCode").value.trim(),
+        passcode: document.getElementById("passcode").value.trim(),
+        previous: state.lastPublished,
+        payload: collectDraftPayload()
+      })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      state.lastPublished = { slug: data.slug, manageToken: data.manageToken };
+      // Converted photos were shown from their waiting copy, which now belongs to the card
+      for (const item of uploads()) {
+        if (item.localUrl.startsWith("/") && data.files[item.stagingId]) item.localUrl = data.files[item.stagingId];
+      }
+      renderPhotoList();
+      return data;
+    }
+    const lost = uploads().filter((item) => item.file && data.missing?.includes(item.stagingId));
+    if (!lost.length || attempt === 2) throw new Error(data.error || "建立失敗");
+    for (const [i, item] of lost.entries()) {
+      onStatus(`正在重新上傳檔案 ${i + 1} / ${lost.length}…`);
+      const uploaded = await uploadFileWithProgress(item.file);
+      item.stagingId = uploaded.stagingId;
+      if (uploaded.convertedFromHeic) item.localUrl = uploaded.previewUrl;
+    }
+  }
 }
 
 // Convert SVG string to downloadable PNG
@@ -911,6 +951,7 @@ function initStudio() {
     giftImgStatus.textContent = "圖片上傳中…";
     try {
       const opt = await optimizeImageFile(f);
+      state.giftImage.file = opt;
       const up = await uploadFileWithProgress(opt);
       state.giftImage.stagingId = up.stagingId;
       state.giftImage.uploading = false;
@@ -961,20 +1002,9 @@ function initStudio() {
     publishBtn.textContent = "✨ 正在產生卡片連結…";
 
     try {
-      const payload = collectDraftPayload();
-      const res = await fetch("/api/cards", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          preferredSlug: document.getElementById("preferredSlug").value.trim(),
-          foreverCode: document.getElementById("foreverCode").value.trim(),
-          passcode: document.getElementById("passcode").value.trim(),
-          payload
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "建立失敗");
-      showPublishModal(data);
+      showPublishModal(await publishDraft((text) => {
+        publishBtn.textContent = text;
+      }));
     } catch (err) {
       alert(`發佈失敗：${err.message}`);
     } finally {

@@ -1,39 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import { createAppServer } from "../server/index.mjs";
 import { compileOfflineCapsuleHtml } from "../server/capsule.mjs";
 import { resolveCardFile } from "../server/media-path.mjs";
+import { startApp } from "./start-app.mjs";
 
 const PUBLIC_DIR = path.resolve(import.meta.dirname, "..", "public");
 const LETTER = "只有知道密碼的人才能讀到這一句";
-
-async function startApp(t, options = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-access-"));
-  const { store, handler } = createAppServer({ dataDir, env: { ADMIN_PASSWORD: "test-only" }, ...options });
-  const server = http.createServer(handler);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => {
-    server.close();
-    server.closeAllConnections();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
-  const send = (url, body, headers = {}) =>
-    fetch(base + url, {
-      method: body === undefined ? "GET" : "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-  const upload = async (bytes) => {
-    const res = await fetch(`${base}/api/uploads`, { method: "POST", headers: { "X-File-Name": "a.jpg" }, body: bytes });
-    return (await res.json()).stagingId;
-  };
-  return { store, dataDir, base, send, upload };
-}
 
 const cookieOf = (res) => (res.headers.get("set-cookie") || "").split(";")[0];
 const filesInside = (html) =>
@@ -114,10 +88,13 @@ test("A card record that already holds an outside path exposes nothing", async (
 test("Odd upload names cannot move the shared upload folder", async (t) => {
   const { store, send, upload } = await startApp(t);
   const waiting = await upload("someone-else-is-still-editing");
-  for (const stagingId of [".", "..", "", "/", "./", "%2e", "nope.jpg", "a.txt", 5, {}]) {
+  const cards = () => store.db.prepare("SELECT COUNT(*) AS n FROM cards").get().n;
+  const before = cards();
+  for (const stagingId of [".", "..", "/", "./", "%2e", "nope.jpg", "a.txt", 5, {}]) {
     const res = await send("/api/cards", { payload: { recipientName: "x", photos: [{ stagingId }], video: { stagingId }, mainGift: { stagingId } } });
-    assert.equal(res.status, 201);
+    assert.equal(res.status, 409);
   }
+  assert.equal(cards(), before);
   assert.ok(fs.existsSync(path.join(store.stagingDir, waiting)), "other people's pending files stay put");
   assert.ok(await upload("uploads-still-work"));
 });
