@@ -453,6 +453,59 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
   assert.ok(putPaths.some((p) => p.endsWith("/video/birthday-video.mov")));
 });
 
+test("Admin password: every guess counts, whichever way it is sent, and signed-in admins stay in", async (t) => {
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-admin-guess-"));
+  const { handler, adminAuth } = createAppServer({ dataDir: tmpDataDir, env: { ADMIN_PASSWORD: "right-pw" } });
+  t.after(() => fs.rmSync(tmpDataDir, { recursive: true, force: true }));
+  const login = (ip, password) =>
+    invokeHandler(handler, {
+      method: "POST",
+      url: "/api/admin/login",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+      body: { password }
+    });
+  const tally = (results, status) => results.filter((r) => r.status === status).length;
+
+  // The password is not accepted in a header, right or wrong
+  for (const headers of [{ "X-Admin-Token": "right-pw" }, { Authorization: "Bearer right-pw" }]) {
+    assert.equal((await invokeHandler(handler, { url: "/api/admin/stats", headers })).status, 401);
+    assert.equal((await invokeHandler(handler, { url: "/api/admin/session", headers })).json().authenticated, false);
+    assert.equal((await invokeHandler(handler, { method: "DELETE", url: "/api/admin/cards/any", headers })).status, 401);
+    assert.equal((await invokeHandler(handler, { url: "/api/nextcloud/status", headers })).status, 403);
+  }
+
+  const cookie = (await login("203.0.113.1", "right-pw")).headers["set-cookie"].split(";")[0];
+
+  // A burst sent at the same time gets no more guesses than one after another
+  const burst = await Promise.all(Array.from({ length: 30 }, (_, i) => login("203.0.113.2", `wrong-${i}`)));
+  assert.deepEqual([tally(burst, 401), tally(burst, 429)], [8, 22]);
+  const locked = await login("203.0.113.2", "right-pw");
+  assert.equal(locked.status, 429);
+  assert.match(locked.json().error, /嘗試次數過多/);
+
+  // One home can use every address in its IPv6 /64
+  const sameHome = [];
+  for (let i = 1; i <= 12; i += 1) sameHome.push(await login(`2001:db8:1:2::${i}`, "wrong"));
+  assert.equal(tally(sameHome, 401), 8);
+  assert.equal((await login("2001:db8:1:3::1", "right-pw")).status, 200);
+
+  // A new address for every guess runs into the shared limit; signed-in admins do not
+  const everywhere = [];
+  for (let i = 0; i < 150; i += 1) everywhere.push(await login(`198.51.100.${i}`, "wrong"));
+  assert.equal(tally(everywhere, 401), 100 - 8 - 8);
+  assert.equal((await login("203.0.113.9", "right-pw")).status, 429);
+  assert.equal((await invokeHandler(handler, { url: "/api/admin/stats", headers: { Cookie: cookie } })).status, 200);
+
+  // Ten minutes later everything is open again, and a success clears earlier typing mistakes
+  const from = (ip) => ({ headers: { "cf-connecting-ip": ip } });
+  const later = Date.now() + 10 * 60 * 1000 + 1000;
+  assert.equal(adminAuth.tryPassword(from("203.0.113.2"), "right-pw", later).ok, true);
+  for (let round = 0; round < 3; round += 1) {
+    for (let i = 0; i < 7; i += 1) assert.equal(adminAuth.tryPassword(from("203.0.113.3"), "wrong", later).status, 401);
+    assert.equal(adminAuth.tryPassword(from("203.0.113.3"), "right-pw", later).ok, true);
+  }
+});
+
 test("Admin-only analytics dashboard: session login, funnel tracking, device breakdown, and card management", async (t) => {
   const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-admin-test-"));
   const { handler } = createAppServer({

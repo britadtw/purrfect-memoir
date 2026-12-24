@@ -324,18 +324,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
       }
 
       if (req.method === "POST" && pathname === "/api/admin/login") {
-        const rate = adminAuth.checkRateLimit(req);
-        if (!rate.allowed) {
-          sendJson(res, 429, { error: `嘗試次數過多，請 ${rate.retryAfterSec} 秒後再試` });
+        const body = await readJsonBody(req, 4096).catch(() => ({}));
+        const attempt = adminAuth.tryPassword(req, body?.password);
+        if (!attempt.ok) {
+          sendJson(res, attempt.status, { error: attempt.error });
           return;
         }
-        const body = await readJsonBody(req).catch(() => ({}));
-        if (!adminAuth.verifyPassword(body.password)) {
-          adminAuth.recordFailedAttempt(req);
-          sendJson(res, 401, { error: "管理員密碼不正確" });
-          return;
-        }
-        adminAuth.clearFailedAttempts(req);
         sendJson(
           res,
           200,

@@ -1,9 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { visitorNetwork } from "./card-access.mjs";
 
 const COOKIE_NAME = "pm_admin_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const WINDOW_MS = 10 * 60 * 1000;
+const MAX_MISSES = 8; // wrong passwords per visitor and window
+const MAX_MISSES_TOTAL = 100; // and from everyone together, so changing address does not buy more
 
 function sha256Buf(str) {
   return crypto.createHash("sha256").update(String(str || ""), "utf8").digest();
@@ -50,8 +54,9 @@ export function createAdminAuth({ dataDir, env = process.env }) {
     .update(adminPassword)
     .digest();
 
-  // Simple in-memory brute-force rate limiter per client IP
-  const failedAttempts = new Map(); // ip -> { count, resetAt }
+  const missesByVisitor = new Map(); // visitor network -> wrong passwords in the current window
+  let missesTotal = 0;
+  let windowEndsAt = 0;
 
   function getClientIp(req) {
     return (
@@ -62,32 +67,26 @@ export function createAdminAuth({ dataDir, env = process.env }) {
     );
   }
 
-  function checkRateLimit(req) {
-    const ip = getClientIp(req);
-    const now = Date.now();
-    const rec = failedAttempts.get(ip);
-    if (!rec || now > rec.resetAt) {
-      return { allowed: true };
+  // The only way to offer the password. Checking the limit, comparing and counting happen in one step,
+  // so a burst of requests cannot slip past together. Over the limit even the right password is refused.
+  function tryPassword(req, input, now = Date.now()) {
+    if (now >= windowEndsAt) {
+      missesByVisitor.clear();
+      missesTotal = 0;
     }
-    if (rec.count >= 8) {
-      return { allowed: false, retryAfterSec: Math.ceil((rec.resetAt - now) / 1000) };
+    const visitor = visitorNetwork(getClientIp(req));
+    const misses = missesByVisitor.get(visitor) || 0;
+    if (misses >= MAX_MISSES || missesTotal >= MAX_MISSES_TOTAL) {
+      return { ok: false, status: 429, error: `嘗試次數過多，請 ${Math.ceil((windowEndsAt - now) / 1000)} 秒後再試` };
     }
-    return { allowed: true };
-  }
-
-  function recordFailedAttempt(req) {
-    const ip = getClientIp(req);
-    const now = Date.now();
-    const rec = failedAttempts.get(ip);
-    if (!rec || now > rec.resetAt) {
-      failedAttempts.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
-    } else {
-      rec.count += 1;
+    if (safeCompareStrings(String(input || "").trim(), adminPassword)) {
+      missesByVisitor.delete(visitor);
+      return { ok: true };
     }
-  }
-
-  function clearFailedAttempts(req) {
-    failedAttempts.delete(getClientIp(req));
+    if (!missesTotal) windowEndsAt = now + WINDOW_MS;
+    missesTotal += 1;
+    missesByVisitor.set(visitor, misses + 1);
+    return { ok: false, status: 401, error: "管理員密碼不正確" };
   }
 
   function signSessionToken() {
@@ -112,25 +111,9 @@ export function createAdminAuth({ dataDir, env = process.env }) {
     return safeCompareStrings(sig, expectedSig);
   }
 
+  // Signed HttpOnly session cookie. The password itself is only accepted by tryPassword.
   function isAuthenticated(req) {
-    // 1. Header token check (X-Admin-Token or Bearer)
-    const headerToken = String(req.headers["x-admin-token"] || "").trim();
-    if (headerToken && safeCompareStrings(headerToken, adminPassword)) {
-      return true;
-    }
-    const authHdr = String(req.headers["authorization"] || "").trim();
-    if (authHdr.toLowerCase().startsWith("bearer ")) {
-      const bearer = authHdr.slice(7).trim();
-      if (bearer && safeCompareStrings(bearer, adminPassword)) return true;
-    }
-
-    // 2. Signed HttpOnly session cookie check
-    const cookies = parseCookies(req.headers.cookie);
-    return verifySessionToken(cookies[COOKIE_NAME]);
-  }
-
-  function verifyPassword(inputPassword) {
-    return safeCompareStrings(String(inputPassword || "").trim(), adminPassword);
+    return verifySessionToken(parseCookies(req.headers.cookie)[COOKIE_NAME]);
   }
 
   function buildSetCookieHeader(req) {
@@ -173,10 +156,7 @@ export function createAdminAuth({ dataDir, env = process.env }) {
   return {
     passwordSource,
     secretFilePath,
-    checkRateLimit,
-    recordFailedAttempt,
-    clearFailedAttempts,
-    verifyPassword,
+    tryPassword,
     isAuthenticated,
     buildSetCookieHeader,
     buildClearCookieHeader,
