@@ -48,7 +48,7 @@ const MIME_TYPES = {
 };
 
 // Indexable pages and the day their copy last changed. Update the date when the text changes.
-const PAGES = { "/": "2026-12-22", "/wishes": "2026-12-22", "/c/demo": "2026-12-22" };
+const PAGES = { "/": "2026-12-24", "/wishes": "2026-12-24", "/c/demo": "2026-12-22" };
 
 // Other public pages reuse the home page's anonymous counter and its notice.
 const STATS_BLOCK = /<!-- brad-stats -->[\s\S]*<!-- end-stats -->/.exec(
