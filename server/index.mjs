@@ -163,6 +163,68 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
+// Sends a file and closes it when the visitor leaves halfway. A file that cannot be read ends this reply,
+// not the whole server, so nothing is promised to the browser before the file is open.
+function sendFile(res, status, headers, filePath, range) {
+  const file = fs.createReadStream(filePath, range);
+  file.on("error", (err) => {
+    if (err.code === "ERR_STREAM_PREMATURE_CLOSE") return; // the visitor left
+    console.error("[File Error]", err);
+    if (!res.headersSent) sendJson(res, 500, { error: "檔案暫時讀不到，請稍後再試" }, { "Cache-Control": "no-store" });
+  });
+  file.once("open", () => {
+    res.writeHead(status, headers);
+    pipeline(file, res, () => {});
+  });
+}
+
+const receiving = new Map(); // file being written -> { stop, settled }
+
+// Saves an upload, or a later chunk of it starting at `offset` (unknown: at the end of what is there), and gives
+// the size so far. Whatever breaks off is closed and undone, so the same chunk can be sent again: browsers do that
+// by themselves when a connection drops, sometimes before the server notices.
+async function receiveFile(req, destPath, { isFirst, offset }) {
+  for (let earlier; (earlier = receiving.get(destPath)); ) {
+    earlier.stop(new Error("同一段重新上傳"));
+    await earlier.settled;
+  }
+  const present = fs.statSync(destPath, { throwIfNoEntry: false })?.size ?? 0;
+  const start = isFirst ? 0 : offset ?? present;
+  if (!isFirst && !(Number.isInteger(start) && start > 0 && start <= present)) {
+    throw Object.assign(new Error("前面上傳的部分已經不在了，請重新選擇檔案"), { status: 409 });
+  }
+  if (start < present) fs.truncateSync(destPath, start);
+
+  let size = start;
+  let problem = null;
+  const file = fs.createWriteStream(destPath, { flags: "a" });
+  const stop = (err) => {
+    problem ??= err;
+    req.unpipe(file);
+    file.destroy();
+  };
+  const settled = new Promise((resolve) => file.once("close", resolve));
+  receiving.set(destPath, { stop, settled });
+  req.on("data", (chunk) => {
+    size += chunk.length;
+    if (size > MAX_UPLOAD_BYTES) stop(Object.assign(new Error("檔案超過 500MB 上限"), { status: 413 }));
+  });
+  req.on("error", stop);
+  req.on("close", () => {
+    if (!req.readableEnded) stop(new Error("上傳中斷"));
+  });
+  file.on("error", stop);
+  if (req.destroyed) stop(new Error("上傳中斷"));
+  else req.pipe(file);
+
+  await settled;
+  receiving.delete(destPath);
+  if (!problem) return size;
+  if (start > 0 && problem.status !== 413) fs.truncateSync(destPath, start);
+  else fs.rmSync(destPath, { force: true });
+  throw problem;
+}
+
 function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=3600") {
   if (!fs.existsSync(filePath)) {
     res.writeHead(404);
@@ -196,24 +258,24 @@ function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=
       return;
     }
     const chunkSize = end - start + 1;
-    res.writeHead(206, {
+    const headers = {
       "Content-Range": `bytes ${start}-${end}/${total}`,
       "Accept-Ranges": "bytes",
       "Content-Length": chunkSize,
       "Content-Type": contentType,
       "Cache-Control": cacheControl
-    });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    };
+    sendFile(res, 206, headers, filePath, { start, end });
     return;
   }
 
-  res.writeHead(200, {
+  const headers = {
     "Accept-Ranges": "bytes",
     "Content-Length": total,
     "Content-Type": contentType,
     "Cache-Control": cacheControl
-  });
-  fs.createReadStream(filePath).pipe(res);
+  };
+  sendFile(res, 200, headers, filePath);
 }
 
 // What a passcode card may say about itself before it is unlocked
@@ -472,26 +534,10 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         const isChunked = Boolean(rawUploadId && chunkIndex !== null && totalChunks && totalChunks > 1);
         let tempId = isChunked ? `${rawUploadId}${ext}` : `${crypto.randomUUID()}${ext}`;
         let destPath = path.join(store.stagingDir, tempId);
-        const existingSize = isChunked && chunkIndex > 0 && fs.existsSync(destPath) ? fs.statSync(destPath).size : 0;
-        let written = 0;
-
-        await new Promise((resolve, reject) => {
-          const ws = fs.createWriteStream(destPath, {
-            flags: isChunked && chunkIndex > 0 ? "a" : "w"
-          });
-          req.on("data", (chunk) => {
-            written += chunk.length;
-            if (existingSize + written > MAX_UPLOAD_BYTES) {
-              ws.destroy();
-              req.destroy();
-              try { fs.rmSync(destPath, { force: true }); } catch (_) {}
-              reject(new Error("檔案超過 500MB 上限"));
-            }
-          });
-          req.pipe(ws);
-          ws.on("finish", resolve);
-          ws.on("error", reject);
-          req.on("error", reject);
+        const sentOffset = req.headers["x-chunk-offset"];
+        const written = await receiveFile(req, destPath, {
+          isFirst: !isChunked || chunkIndex === 0,
+          offset: sentOffset === undefined ? undefined : Number(sentOffset)
         });
 
         const isComplete = !isChunked || chunkIndex === totalChunks - 1;
@@ -1029,7 +1075,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
     } catch (err) {
       console.error("[Server Error]", err);
       if (!res.headersSent) {
-        sendJson(res, 500, { error: err.message || "Internal server error" });
+        sendJson(res, err.status || 500, { error: err.message || "Internal server error" });
       }
     }
   };

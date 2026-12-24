@@ -74,8 +74,10 @@ async function optimizeImageFile(file) {
 // Chunked upload (18MB slices)
 async function uploadFileWithProgress(file, onProgress) {
   const CHUNK_SIZE = 18 * 1024 * 1024;
+  // Same limit as the server, checked here so nobody uploads for minutes only to be refused
+  if (file.size > 500 * 1024 * 1024) throw new Error("檔案超過 500MB 上限");
   if (file.size <= CHUNK_SIZE) {
-    return sendSingleUploadSlice(file, file.name, file.type, null, 0, 1, onProgress);
+    return sendSingleUploadSlice(file, file.name, file.type, null, 0, 1, 0, onProgress);
   }
 
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
@@ -94,6 +96,7 @@ async function uploadFileWithProgress(file, onProgress) {
       uploadId,
       idx,
       totalChunks,
+      start,
       (slicePct) => {
         if (onProgress) {
           const overall = Math.round(((idx + slicePct / 100) / totalChunks) * 100);
@@ -107,7 +110,7 @@ async function uploadFileWithProgress(file, onProgress) {
   return lastResponse;
 }
 
-function sendSingleUploadSlice(blob, fileName, mimeType, uploadId, chunkIdx, totalChunks, onSliceProgress) {
+function sendSingleUploadSlice(blob, fileName, mimeType, uploadId, chunkIdx, totalChunks, offset, onSliceProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/uploads");
@@ -117,6 +120,8 @@ function sendSingleUploadSlice(blob, fileName, mimeType, uploadId, chunkIdx, tot
       xhr.setRequestHeader("X-Upload-Id", uploadId);
       xhr.setRequestHeader("X-Chunk-Index", String(chunkIdx));
       xhr.setRequestHeader("X-Total-Chunks", String(totalChunks));
+      // The browser may resend a chunk by itself after a dropped connection; this says where it belongs
+      xhr.setRequestHeader("X-Chunk-Offset", String(offset));
     }
 
     xhr.upload.onprogress = (ev) => {
