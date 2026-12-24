@@ -58,6 +58,7 @@ jobs:
             DATA_DIR=/app/data
             TZ=Asia/Taipei
             PUBLIC_BASE_URL=https://card.britad.com
+            MIN_FREE_GB=100
           secret_env: |
             ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
             NEXTCLOUD_URL=${{ secrets.NEXTCLOUD_URL }}

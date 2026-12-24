@@ -138,12 +138,31 @@ function sendSingleUploadSlice(blob, fileName, mimeType, uploadId, chunkIdx, tot
           reject(err);
         }
       } else {
-        reject(new Error(`上傳失敗 (${xhr.status})`));
+        let reason = "";
+        try {
+          if (xhr.status !== 500) reason = JSON.parse(xhr.responseText).error;
+        } catch (_) {}
+        reject(new Error(reason || `上傳失敗 (${xhr.status})`));
       }
     };
     xhr.onerror = () => reject(new Error("網路連線中斷，上傳失敗"));
     xhr.send(blob);
   });
+}
+
+// A HEIC photo this browser cannot open is converted by the server at full size, so the result is shrunk too.
+async function uploadPhoto(original, onProgress) {
+  const file = await optimizeImageFile(original);
+  const uploaded = await uploadFileWithProgress(file, onProgress);
+  if (!uploaded.convertedFromHeic) return { file, uploaded };
+  try {
+    const jpeg = await (await fetch(uploaded.previewUrl)).blob();
+    const small = await optimizeImageFile(new File([jpeg], "photo.jpg", { type: "image/jpeg" }));
+    if (small.size < jpeg.size) {
+      return { file: small, uploaded: { ...(await uploadFileWithProgress(small)), convertedFromHeic: true } };
+    }
+  } catch (_) {}
+  return { file, uploaded };
 }
 
 function collectDraftPayload() {
@@ -621,12 +640,11 @@ async function handlePhotoFiles(fileList) {
     renderPhotoList();
 
     try {
-      const optimized = isHeic ? rawFile : await optimizeImageFile(rawFile);
-      item.file = optimized;
-      const uploaded = await uploadFileWithProgress(optimized, (pct) => {
+      const { file, uploaded } = await uploadPhoto(rawFile, (pct) => {
         item.progress = pct;
         updatePhotoProgressUI(item.uid, pct);
       });
+      item.file = file;
       item.stagingId = uploaded.stagingId;
       if (uploaded.previewUrl && (isHeic || uploaded.convertedFromHeic)) {
         item.localUrl = uploaded.previewUrl;
@@ -955,15 +973,14 @@ function initStudio() {
     state.giftImage = { localUrl, stagingId: null, uploading: true };
     giftImgStatus.textContent = "圖片上傳中…";
     try {
-      const opt = await optimizeImageFile(f);
-      state.giftImage.file = opt;
-      const up = await uploadFileWithProgress(opt);
-      state.giftImage.stagingId = up.stagingId;
+      const { file, uploaded } = await uploadPhoto(f);
+      state.giftImage.file = file;
+      state.giftImage.stagingId = uploaded.stagingId;
       state.giftImage.uploading = false;
       giftImgStatus.textContent = `✅ 已附上：${f.name}`;
     } catch (err) {
       state.giftImage = null;
-      giftImgStatus.textContent = "上傳失敗，請重試";
+      giftImgStatus.textContent = `圖片上傳失敗：${err.message}`;
     }
   });
 

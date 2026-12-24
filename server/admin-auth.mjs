@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { visitorNetwork } from "./card-access.mjs";
+import { visitorOf } from "./card-access.mjs";
 
 const COOKIE_NAME = "pm_admin_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -74,7 +74,7 @@ export function createAdminAuth({ dataDir, env = process.env }) {
       missesByVisitor.clear();
       missesTotal = 0;
     }
-    const visitor = visitorNetwork(getClientIp(req));
+    const visitor = visitorOf(req);
     const misses = missesByVisitor.get(visitor) || 0;
     if (misses >= MAX_MISSES || missesTotal >= MAX_MISSES_TOTAL) {
       return { ok: false, status: 429, error: `嘗試次數過多，請 ${Math.ceil((windowEndsAt - now) / 1000)} 秒後再試` };

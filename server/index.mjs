@@ -2,8 +2,9 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { pipeline } from "node:stream";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createCardStore } from "./db.mjs";
 import { renderBoutiqueQrSvg } from "./qrcode.mjs";
@@ -11,7 +12,8 @@ import { buildOfflineCapsule } from "./capsule.mjs";
 import { ensureDemoCard, isDemoSlug, buildDynamicDemoCard } from "./demo-seed.mjs";
 import { createNextcloudArchiver } from "./nextcloud.mjs";
 import { createAdminAuth } from "./admin-auth.mjs";
-import { createCardAccess } from "./card-access.mjs";
+import { createCardAccess, visitorOf } from "./card-access.mjs";
+import { createQuota } from "./quota.mjs";
 import { resolveCardFile } from "./media-path.mjs";
 import { getTheme } from "../public/js/themes.mjs";
 import { getTodayDateParts } from "../public/js/presets.mjs";
@@ -107,26 +109,37 @@ const ALLOWED_MEDIA_EXTS = new Set([
   ".mp4", ".m4v", ".mov", ".webm"
 ]);
 
-function tryConvertHeicToJpeg(heicPath) {
+const run = promisify(execFile);
+
+async function convertHeic(heicPath) {
   const jpgPath = heicPath.replace(/\.(heic|heif)$/i, ".jpg");
-  try {
-    execFileSync("heif-convert", ["-q", "88", heicPath, jpgPath], { stdio: "ignore" });
-    if (fs.existsSync(jpgPath)) {
-      fs.rmSync(heicPath, { force: true });
-      return jpgPath;
+  for (const [tool, args] of [
+    ["heif-convert", ["-q", "88", heicPath, jpgPath]],
+    ["sips", ["-s", "format", "jpeg", "-Z", "1800", heicPath, "--out", jpgPath]]
+  ]) {
+    try {
+      await run(tool, args, { timeout: 30_000 });
+      if (fs.existsSync(jpgPath)) return jpgPath;
+    } catch (_) {
+      fs.rmSync(jpgPath, { force: true });
     }
-  } catch (_) {}
-  try {
-    execFileSync("sips", ["-s", "format", "jpeg", "-Z", "1800", heicPath, "--out", jpgPath], { stdio: "ignore" });
-    if (fs.existsSync(jpgPath)) {
-      fs.rmSync(heicPath, { force: true });
-      return jpgPath;
-    }
-  } catch (_) {}
-  return heicPath;
+  }
+  return null;
 }
 
+// Converting takes about a second per photo. Two at a time leaves room for everyone else on the site.
+const converters = [Promise.resolve(), Promise.resolve()];
+let turn = 0;
+function heicToJpeg(heicPath) {
+  const slot = turn++ % converters.length;
+  return (converters[slot] = converters[slot].then(() => convertHeic(heicPath)));
+}
+
+const GB = 1024 ** 3;
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB max total per media file (supports chunked upload)
+// Mobile networks put many people behind one address, so these only stop someone filling the disk
+const DAILY_UPLOAD_BYTES = 10 * GB;
+const HOURLY_CARDS = 120;
 
 function sendJson(res, status, obj, extraHeaders = {}) {
   const body = JSON.stringify(obj);
@@ -311,6 +324,9 @@ const ASSET_VERSION = computeAssetVersion(PUBLIC_DIR);
 
 export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextcloudRequestFn } = {}) {
   const store = createCardStore({ dataDir });
+  const takeUpload = createQuota({ limit: DAILY_UPLOAD_BYTES, windowMs: 24 * 60 * 60 * 1000 });
+  const takeCard = createQuota({ limit: HOURLY_CARDS, windowMs: 60 * 60 * 1000 });
+  const minFreeBytes = (Number(env.MIN_FREE_GB) || 1) * GB; // the disk is shared with other services
   const adminAuth = createAdminAuth({ dataDir, env });
   const cardAccess = createCardAccess({ store });
   const nextcloud = createNextcloudArchiver({
@@ -534,6 +550,18 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         const isChunked = Boolean(rawUploadId && chunkIndex !== null && totalChunks && totalChunks > 1);
         let tempId = isChunked ? `${rawUploadId}${ext}` : `${crypto.randomUUID()}${ext}`;
         let destPath = path.join(store.stagingDir, tempId);
+
+        const { bavail, bsize } = fs.statfsSync(store.stagingDir);
+        if (bavail * bsize < minFreeBytes) {
+          console.error("[Disk Full] uploads are refused until there is more free space");
+          sendJson(res, 507, { error: "目前暫時不能上傳檔案，請晚點再試" });
+          return;
+        }
+        if (!takeUpload(visitorOf(req), Number(req.headers["content-length"]) || MAX_UPLOAD_BYTES)) {
+          sendJson(res, 429, { error: "今天上傳的檔案太多了，請明天再試" });
+          return;
+        }
+
         const sentOffset = req.headers["x-chunk-offset"];
         const written = await receiveFile(req, destPath, {
           isFirst: !isChunked || chunkIndex === 0,
@@ -543,13 +571,17 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         const isComplete = !isChunked || chunkIndex === totalChunks - 1;
         let convertedFromHeic = false;
         if (isComplete && (ext === ".heic" || ext === ".heif")) {
-          const convertedPath = tryConvertHeicToJpeg(destPath);
-          if (convertedPath !== destPath) {
-            destPath = convertedPath;
-            tempId = path.basename(convertedPath);
-            ext = ".jpg";
-            convertedFromHeic = true;
+          const convertedPath = await heicToJpeg(destPath);
+          fs.rmSync(destPath, { force: true });
+          if (!convertedPath) {
+            // Most phones and computers cannot show HEIC, so the recipient would see an empty frame
+            sendJson(res, 422, { error: "這張 HEIC 照片讀不出來，請先存成 JPG 再上傳" });
+            return;
           }
+          destPath = convertedPath;
+          tempId = path.basename(convertedPath);
+          ext = ".jpg";
+          convertedFromHeic = true;
         }
 
         const totalSize = fs.existsSync(destPath) ? fs.statSync(destPath).size : written;
@@ -572,6 +604,10 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
 
         if (!input.recipientName && !input.headline && !input.letterBody) {
           sendJson(res, 400, { error: "請至少填寫收件人或祝福內容" });
+          return;
+        }
+        if (!takeCard(visitorOf(req))) {
+          sendJson(res, 429, { error: "這個網路剛做了很多張卡片，請一小時後再試" });
           return;
         }
 

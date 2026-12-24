@@ -19,16 +19,19 @@ export function visitorNetwork(address) {
   return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":");
 }
 
+export function visitorOf(req) {
+  return visitorNetwork(
+    req.headers["cf-connecting-ip"] ||
+      String(req.headers["x-forwarded-for"] || "").split(",")[0] ||
+      req.socket?.remoteAddress
+  );
+}
+
 // Remembers who has unlocked a passcode card, and slows down passcode guessing.
 export function createCardAccess({ store }) {
   const misses = new Map(); // "slug|network" -> { count, resetAt }
 
-  const keyFor = (req, card) =>
-    `${card.slug}|${visitorNetwork(
-      req.headers["cf-connecting-ip"] ||
-        String(req.headers["x-forwarded-for"] || "").split(",")[0] ||
-        req.socket?.remoteAddress
-    )}`;
+  const keyFor = (req, card) => `${card.slug}|${visitorOf(req)}`;
 
   // The cookie lets plain links (the capsule download) work without putting a secret in the address.
   // It is only sent to this card's own API routes.
