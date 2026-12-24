@@ -147,6 +147,9 @@ export function createAdminAuth({ dataDir, env = process.env }) {
     if (/bot|crawler|spider|facebookexternalhit|slackbot|twitterbot|telegrambot|whatsapp|discordbot/i.test(ua)) {
       return "bot";
     }
+    // One program opens the demo card every half hour, day and night, as Chrome on Linux through Cloudflare's
+    // WARP network. It does not call itself a bot, but nobody browses birthday cards like that.
+    if (/x11; linux x86_64/.test(ua) && /^(2a09:bac[0-7]:|104\.28\.)/i.test(getClientIp(req))) return "bot";
     if (/iphone|ipad|ipod/.test(ua)) return "ios";
     if (/android/.test(ua)) return "android";
     if (/macintosh|windows nt|linux x86_64|cros/.test(ua)) return "desktop";

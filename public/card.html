@@ -15,8 +15,8 @@
   <meta property="og:image" content="__OG_IMAGE__" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles/card.css?v=__ASSET_VER__" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+__SEAL_PRELOAD__  <link rel="stylesheet" href="/styles/card.css?v=__ASSET_VER__" />
   <script type="importmap">
     {
       "imports": {
@@ -27,6 +27,10 @@
       }
     }
   </script>
+  <link rel="modulepreload" href="/js/card-engine.mjs?v=__ASSET_VER__" />
+  <link rel="modulepreload" href="/js/themes.mjs?v=__ASSET_VER__" />
+  <link rel="modulepreload" href="/js/audio-box.mjs?v=__ASSET_VER__" />
+  <link rel="modulepreload" href="/js/poster-export.mjs?v=__ASSET_VER__" />
   <style>
     html, body { margin: 0; padding: 0; min-height: 100%; background: #fbf6ee; }
     .pm-state-screen {
@@ -71,7 +75,9 @@
   </div>
 
   <script type="module">
-    import { mountBirthdayCard } from "/js/card-engine.mjs";
+    // Not a plain import: the card's data is asked for while this is still loading
+    const engine = import("/js/card-engine.mjs");
+    let mountBirthdayCard = null;
 
     const app = document.getElementById("app");
     const parts = window.location.pathname.split("/").filter(Boolean);
@@ -251,6 +257,7 @@
         }
       }
 
+      ({ mountBirthdayCard } = await engine);
       const resumed =
         progress.envelopeOpened && (!cardRecord.requiresPasscode || Boolean(cardRecord.passcodeUnlocked));
       mountCard(cardRecord, { skipEnvelope: resumed, resumed });
@@ -306,7 +313,21 @@
       return rRes.json();
     }
 
-    boot();
+    boot().catch((err) => {
+      console.error(err);
+      app.innerHTML = `
+        <div class="pm-state-screen">
+          <div class="pm-state-card">
+            <div style="font-size:40px;margin-bottom:10px;">📮</div>
+            <h1 style="font-size:21px;margin:0 0 10px;">卡片還沒送到</h1>
+            <p style="font-size:14px;line-height:1.7;color:#7d6b60;font-family:'PingFang TC',sans-serif;">
+              網路好像斷了一下，重新整理就能再試一次。
+            </p>
+            <a class="pm-home-link" href="">重新整理</a>
+          </div>
+        </div>
+      `;
+    });
   </script>
 </body>
 </html>

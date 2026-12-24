@@ -1010,6 +1010,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           ? "拾光貓語的示範生日卡：點開封蠟，體驗吹蠟燭、拍立得相冊、手寫信與拆禮物互動。免費製作自己的卡片。"
           : "有一份專屬的溫暖生日祝福與驚喜禮物，點擊封蠟開啟 ✨";
         let ogImage = `${origin}/assets/themes/cat-atelier/hero.jpg`;
+        let seal = "";
 
         if (!isDemoSlug(slug)) {
           const found = store.getCardBySlug(slug);
@@ -1023,6 +1024,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
               : p.headline || `祝 ${p.recipientName || "你"} 生日快樂 ✨`;
             ogDesc = (!locked && p.subtitle) || "輕觸封蠟印章，開啟專屬生日回憶與驚喜禮物 🐾";
             ogImage = `${origin}${th.assets.hero}`;
+            seal = th.assets.seal.replace(/\.jpg$/, ".webp");
           }
         }
 
@@ -1032,6 +1034,7 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           .replaceAll("__OG_IMAGE__", escapeAttr(ogImage))
           .replaceAll("__ROBOTS__", isDemo ? "index,follow,max-image-preview:large" : "noindex")
           .replaceAll("__CANONICAL__", isDemo ? `\n  <link rel="canonical" href="${escapeAttr(origin)}/c/demo" />` : "")
+          .replace("__SEAL_PRELOAD__", seal && `  <link rel="preload" as="image" href="${escapeAttr(seal)}" fetchpriority="high" />\n`)
           .replaceAll("__ASSET_VER__", ASSET_VERSION);
 
         res.writeHead(200, {

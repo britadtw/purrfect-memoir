@@ -340,7 +340,7 @@ function renderThemePicker() {
     btn.type = "button";
     btn.className = `st-theme-option ${state.themeId === t.id ? "active" : ""}`;
     btn.innerHTML = `
-      <img class="st-theme-thumb" src="${t.assets.hero}" alt="${t.name}" />
+      <img class="st-theme-thumb" src="${t.assets.hero.replace(/\.jpg$/, ".webp")}" alt="${t.name}" loading="lazy" />
       <div class="st-theme-meta">
         <div style="font-size:11px;color:var(--st-accent);font-weight:700;">${t.badge}</div>
         <div class="st-theme-name">${t.name}</div>
@@ -687,7 +687,7 @@ async function handlePhotoFiles(fileList) {
   for (const rawFile of files) {
     if (state.photos.length >= 12) break;
     const isHeic = /\.(heic|heif)$/i.test(rawFile.name || "") || /heic|heif/i.test(rawFile.type || "");
-    const localUrl = isHeic ? "/assets/themes/cat-atelier/seal.jpg" : URL.createObjectURL(rawFile);
+    const localUrl = isHeic ? "/assets/themes/cat-atelier/seal.webp" : URL.createObjectURL(rawFile);
     const item = {
       uid: Math.random().toString(36).slice(2),
       localUrl,

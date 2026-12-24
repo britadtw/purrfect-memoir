@@ -307,6 +307,10 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     if (assetMap && assetMap[url]) return assetMap[url];
     return url;
   };
+  // On screen the theme pictures come in a smaller copy. The offline file carries its own, and saving a poster
+  // or enlarging a photo uses the original.
+  const screenUrl = (url) =>
+    assetMap || !/^\/assets\/themes\/.+\.jpg$/.test(url || "") ? resolveAssetUrl(url) : url.replace(/\.jpg$/, ".webp");
 
   // Load persisted voucher claims (server DB + localStorage fallback for offline capsules)
   const localClaimsKey =
@@ -446,7 +450,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
           <div class="pm-envelope-flap"></div>
           <button type="button" class="pm-wax-seal-btn" data-role="seal-btn" aria-label="開啟生日卡片">
             <span class="pm-wax-seal-inner">
-              <img src="${escapeHtml(resolveAssetUrl(theme.assets.seal))}" alt="Wax Seal" />
+              <img src="${escapeHtml(screenUrl(theme.assets.seal))}" alt="Wax Seal" fetchpriority="high" />
             </span>
           </button>
           <div class="pm-envelope-recipient">
@@ -479,7 +483,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
           <p class="pm-hero-subtitle">${escapeHtml(subtitle)}</p>
 
           <div class="pm-hero-art-wrap" data-role="hero-art" title="點我有小彩蛋！">
-            <img src="${escapeHtml(resolveAssetUrl(theme.assets.hero))}" alt="Birthday Illustration" />
+            <img src="${escapeHtml(screenUrl(theme.assets.hero))}" alt="Birthday Illustration" fetchpriority="low" />
             <div class="pm-easter-toast" data-role="easter-toast">${escapeHtml(theme.easterEggToast)}</div>
           </div>
 
@@ -534,7 +538,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
                          (p, idx) => `
                        <figure class="pm-polaroid-card" data-photo-idx="${idx}" style="margin:0;">
                          <div class="pm-polaroid-img-box">
-                           <img src="${escapeHtml(resolveAssetUrl(p.url))}" alt="${escapeHtml(p.caption || `Memory ${idx + 1}`)}" loading="lazy" draggable="false" />
+                           <img src="${escapeHtml(screenUrl(p.url))}" alt="${escapeHtml(p.caption || `Memory ${idx + 1}`)}" loading="lazy" draggable="false" />
                          </div>
                          ${p.caption ? `<figcaption class="pm-polaroid-caption">${escapeHtml(p.caption)}</figcaption>` : ""}
                          ${p.dateTag ? `<div class="pm-polaroid-date">${escapeHtml(p.dateTag)}</div>` : ""}
@@ -610,7 +614,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
               }
             </div>
           </div>
-          <img class="pm-vignette-art" data-role="vignette-cat" src="${escapeHtml(resolveAssetUrl(theme.assets.vignette))}" alt="Cozy Vignette" />
+          <img class="pm-vignette-art" data-role="vignette-cat" loading="lazy" src="${escapeHtml(screenUrl(theme.assets.vignette))}" alt="Cozy Vignette" />
         </section>
         ${renderOutsideArrowHtml("letter", unlockState.letter)}
       </div>
@@ -648,7 +652,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
                           </p>
                           <button type="button" class="pm-gift-art-btn" data-role="unbox-btn" data-unbox-step="0" aria-label="拆開生日禮物">
                             <div class="pm-unbox-visual">
-                              <img class="pm-gift-base-img" src="${escapeHtml(resolveAssetUrl(theme.assets.gift))}" alt="Gift Box" />
+                              <img class="pm-gift-base-img" loading="lazy" src="${escapeHtml(screenUrl(theme.assets.gift))}" alt="Gift Box" />
                               <div class="pm-wrap-left"></div>
                               <div class="pm-wrap-right"></div>
                               <div class="pm-ribbon-v"></div>
