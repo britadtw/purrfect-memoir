@@ -1048,7 +1048,18 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
 // Start server when executed directly
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3210;
-  const { server } = createAppServer();
+  const { server, store } = createAppServer();
+  // Docker sends SIGTERM on redeploy and kills the container after 30 seconds.
+  // Running uploads and Nextcloud backups get up to 25 seconds to finish; otherwise the server stops at once.
+  const stop = () => {
+    server.close(() => {
+      store.db.close();
+      process.exit(0);
+    });
+    setTimeout(() => server.closeAllConnections(), 25_000).unref();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
   server.listen(port, () => {
     console.log(`🐾 拾光貓語 Purrfect Memoir 已啟動：http://localhost:${port}`);
     console.log(`🎂 預覽成品範例生日卡：http://localhost:${port}/c/demo`);
