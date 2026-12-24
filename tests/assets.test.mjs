@@ -38,3 +38,22 @@ test("the program that opens the demo card every half hour is not counted", asyn
   await open(linux, "2001:db8::1");
   assert.equal(views(), 2);
 });
+
+test("a picture the visitor already has is not sent again, and a resumed download never mixes two versions", async (t) => {
+  const app = await startApp(t);
+  const url = `${app.base}/api/uploads/staging/${await app.upload(Buffer.from("first picture"))}`;
+  const first = await fetch(url);
+  const etag = first.headers.get("etag");
+  assert.match(etag, /^"[a-z0-9-]+"$/);
+  await first.arrayBuffer();
+  for (const tag of [etag, `W/${etag}`, `"other", ${etag}`]) {
+    const again = await fetch(url, { headers: { "If-None-Match": tag } });
+    assert.equal(again.status, 304, tag);
+    assert.equal((await again.arrayBuffer()).byteLength, 0);
+  }
+  assert.equal((await fetch(url, { headers: { "If-None-Match": '"other"' } })).status, 200);
+  assert.equal((await fetch(url, { headers: { Range: "bytes=0-4", "If-Range": etag } })).status, 206);
+  const changed = await fetch(url, { headers: { Range: "bytes=0-4", "If-Range": '"older"' } });
+  assert.equal(changed.status, 200);
+  assert.equal(await changed.text(), "first picture");
+});

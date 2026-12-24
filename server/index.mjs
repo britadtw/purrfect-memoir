@@ -254,7 +254,17 @@ function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
   const total = stat.size;
-  const range = req.headers.range;
+  // Lets a returning visitor ask "is this still the same?" instead of downloading the picture again.
+  const etag = `"${total.toString(36)}-${Math.round(stat.mtimeMs).toString(36)}"`;
+  const known = String(req.headers["if-none-match"] || "").split(",").map((tag) => tag.trim().replace(/^W\//, ""));
+  if (known.includes(etag)) {
+    res.writeHead(304, { ETag: etag, "Cache-Control": cacheControl });
+    res.end();
+    return;
+  }
+  // A download resumed after the file changed starts over, so two versions are never glued together.
+  const resumed = req.headers["if-range"];
+  const range = resumed && resumed !== etag ? undefined : req.headers.range;
 
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range);
@@ -276,6 +286,7 @@ function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=
       "Accept-Ranges": "bytes",
       "Content-Length": chunkSize,
       "Content-Type": contentType,
+      ETag: etag,
       "Cache-Control": cacheControl
     };
     sendFile(res, 206, headers, filePath, { start, end });
@@ -286,6 +297,7 @@ function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=
     "Accept-Ranges": "bytes",
     "Content-Length": total,
     "Content-Type": contentType,
+    ETag: etag,
     "Cache-Control": cacheControl
   };
   sendFile(res, 200, headers, filePath);
