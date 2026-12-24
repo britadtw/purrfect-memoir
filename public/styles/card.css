@@ -8,6 +8,8 @@
   --c-muted: #7d6b60;
   --c-accent: #d96b4b;
   --c-accent-soft: #f6dfd4;
+  --c-on-accent: #fff;
+  --c-on-paper: var(--c-accent);
   --c-gold: #c8965a;
   --c-border: #e6d9c7;
   --c-env-body: #f3e7d6;
@@ -117,7 +119,7 @@
   border: none;
   border-radius: 999px;
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -890,7 +892,7 @@
 .pm-polaroid-nav-btn:hover {
   transform: translateY(-50%) scale(1.08);
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
   border-color: var(--c-accent);
 }
 
@@ -1240,7 +1242,7 @@
   border-radius: 6px;
   background: #fffdf9;
   border: 1px solid var(--c-gold);
-  color: var(--c-accent);
+  color: var(--c-on-paper);
   font-family: "PingFang TC", sans-serif;
   font-size: 11px;
   font-weight: 700;
@@ -1443,7 +1445,7 @@
 
 .pm-voucher-item.claimed .pm-voucher-stamp {
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
 }
 
 .pm-voucher-claimed-meta {
@@ -1538,4 +1540,15 @@
   max-height: 74vh;
   border-radius: 14px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-stage *,
+  .pm-stage *::before,
+  .pm-stage *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

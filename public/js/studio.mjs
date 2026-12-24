@@ -1,10 +1,12 @@
 import { THEMES } from "./themes.mjs";
 import { createMusicBox } from "./audio-box.mjs";
 import { PRESET_ROLES, buildPresetPayload, getTodayDateParts } from "./presets.mjs";
+import { editedParts, loadDraft, saveDraft, switchTemplate } from "./draft.mjs";
 
 const state = {
   presetId: "wife",
   themeId: "our-two-cats",
+  template: null, // what the chosen template filled in, to tell which parts were edited
   // `file` is kept so it can be uploaded again if the server has already cleared the waiting copy
   photos: [], // { uid, localUrl, file, stagingId, uploading, progress, caption, dateTag }
   video: null, // { localUrl, file, stagingId, uploading, progress, name, caption }
@@ -227,48 +229,106 @@ function renderPresetRoleBar() {
   });
 }
 
-function applyPresetRole(roleId, { announce = false } = {}) {
-  const { presetId, foreverCode, payload } = buildPresetPayload(roleId, {
-    now: new Date(),
-    includeDemoPhotos: false
-  });
-  state.presetId = presetId;
-  state.themeId = payload.themeId;
-  state.vouchers = payload.vouchers.map((v) => ({ ...v }));
+// Everything a template fills in, and what to call it when it is left alone
+const TEMPLATE_PARTS = {
+  themeId: "主題",
+  musicStyle: "配樂",
+  recipientName: "稱呼",
+  senderName: "署名",
+  celebrationDate: "日期",
+  headline: "主標題",
+  subtitle: "副標題",
+  candleWishText: "蠟燭祝福",
+  letterBody: "信",
+  letterPs: "悄悄話",
+  giftRevealStyle: "拆禮物方式",
+  giftTitle: "禮物名稱",
+  giftClue: "禮物線索",
+  giftDesc: "禮物說明",
+  vouchers: "兌換券",
+  foreverCode: "永久保存密語"
+};
+const NOT_FIELDS = new Set(["themeId", "giftRevealStyle", "vouchers"]);
 
-  const setVal = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.value = val ?? "";
-  };
+function templateValues(roleId) {
+  const { foreverCode, payload } = buildPresetPayload(roleId, { now: new Date(), includeDemoPhotos: false });
+  const { title: giftTitle, clueOrUrl: giftClue, description: giftDesc } = payload.mainGift;
+  const all = { ...payload, giftTitle, giftClue, giftDesc, foreverCode };
+  return Object.fromEntries(Object.keys(TEMPLATE_PARTS).map((key) => [key, all[key] ?? ""]));
+}
 
-  setVal("musicStyle", payload.musicStyle);
-  setVal("recipientName", payload.recipientName);
-  setVal("senderName", payload.senderName);
-  setVal("celebrationDate", payload.celebrationDate);
-  setVal("headline", payload.headline);
-  setVal("subtitle", payload.subtitle);
-  setVal("candleWishText", payload.candleWishText);
-  setVal("letterBody", payload.letterBody);
-  setVal("letterPs", payload.letterPs);
-  setVal("giftTitle", payload.mainGift.title);
-  setVal("giftClue", payload.mainGift.clueOrUrl);
-  setVal("giftDesc", payload.mainGift.description);
-  setVal("foreverCode", foreverCode);
+function readParts() {
+  return Object.fromEntries(
+    Object.keys(TEMPLATE_PARTS).map((key) => {
+      if (key === "themeId") return [key, state.themeId];
+      if (key === "vouchers") return [key, state.vouchers.map((v) => ({ ...v }))];
+      if (key === "giftRevealStyle") return [key, document.querySelector('input[name="giftRevealStyle"]:checked')?.value ?? ""];
+      return [key, document.getElementById(key).value];
+    })
+  );
+}
 
-  const radio = document.querySelector(`input[name="giftRevealStyle"][value="${payload.giftRevealStyle}"]`);
+function showParts(values) {
+  state.themeId = values.themeId;
+  state.vouchers = values.vouchers.map((v) => ({ ...v }));
+  const radio = document.querySelector(`input[name="giftRevealStyle"][value="${values.giftRevealStyle}"]`);
   if (radio) radio.checked = true;
-
+  for (const key of Object.keys(TEMPLATE_PARTS)) {
+    if (!NOT_FIELDS.has(key)) document.getElementById(key).value = values[key];
+  }
   renderPresetRoleBar();
   renderThemePicker();
   renderVouchers();
+}
 
-  if (announce) {
-    const roleObj = PRESET_ROLES.find((r) => r.id === presetId);
-    const hintEl = document.getElementById("presetAppliedHint");
-    if (hintEl && roleObj) {
-      hintEl.textContent = `✅ 已套用「${roleObj.label}」範本（可自由修改）`;
-    }
+function applyPresetRole(roleId, { announce = false, replaceAll = false } = {}) {
+  const next = templateValues(roleId);
+  const { values, kept } = replaceAll ? { values: next, kept: [] } : switchTemplate(readParts(), state.template, next);
+  state.presetId = roleId;
+  state.template = next;
+  showParts(values);
+  if (!announce) return;
+
+  const hintEl = document.getElementById("presetAppliedHint");
+  hintEl.textContent = `✅ 已套用「${PRESET_ROLES.find((r) => r.id === roleId).label}」範本（可自由修改）`;
+  if (kept.length) {
+    hintEl.textContent += `，你改過的${kept.map((key) => TEMPLATE_PARTS[key]).join("、")}沒有動。`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "st-link-btn";
+    btn.textContent = "也換成範本";
+    btn.addEventListener("click", () => {
+      if (confirm("你改過的內容會換成範本，確定要換嗎？")) applyPresetRole(roleId, { announce: true, replaceAll: true });
+    });
+    hintEl.append(btn);
   }
+  keepDraft();
+}
+
+// Unfinished text stays on this device. Photos and videos are too big for that, and the password is left out.
+const DRAFT_ONLY = ["videoCaption", "passcodeHint"];
+
+let draftTimer = 0;
+
+function keepDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = 0;
+  const parts = readParts();
+  const values = Object.fromEntries(editedParts(parts, state.template).map((key) => [key, parts[key]]));
+  for (const id of DRAFT_ONLY) if (document.getElementById(id).value) values[id] = document.getElementById(id).value;
+  const hasFiles = Boolean(state.photos.length || state.video || state.giftImage);
+  saveDraft(localStorage, Object.keys(values).length ? { presetId: state.presetId, values, hasFiles } : null);
+}
+
+function restoreDraft() {
+  const draft = loadDraft(localStorage);
+  if (!draft || !PRESET_ROLES.some((r) => r.id === draft.presetId)) return;
+  state.presetId = draft.presetId;
+  state.template = templateValues(draft.presetId);
+  showParts({ ...state.template, ...draft.values });
+  for (const id of DRAFT_ONLY) document.getElementById(id).value = draft.values[id] ?? "";
+  document.getElementById("draftNoticeFiles").hidden = !draft.hasFiles;
+  document.getElementById("draftNotice").hidden = false;
 }
 
 // 1. Render Theme Picker
@@ -291,6 +351,7 @@ function renderThemePicker() {
       state.themeId = t.id;
       renderThemePicker();
       renderVouchers(); // icon placeholders follow the theme's motif
+      keepDraft();
     });
     grid.appendChild(btn);
   });
@@ -465,9 +526,9 @@ function renderPhotoList() {
         </svg>
       </div>
       <img src="${p.localUrl}" alt="Photo ${idx + 1}" draggable="false" />
-      <div style="flex:1;min-width:0;">
+      <div class="st-photo-fields">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input type="text" class="st-input photo-cap-input" placeholder="照片小註解（選填）" value="${(p.caption || "").replace(/"/g, "&quot;")}" style="padding:7px 10px;font-size:13px;flex:1;min-width:160px;" />
+          <input type="text" class="st-input photo-cap-input" placeholder="照片小註解（選填）" value="${(p.caption || "").replace(/"/g, "&quot;")}" style="padding:7px 10px;font-size:13px;flex:1;min-width:min(160px,100%);" />
           <input type="text" class="st-input photo-date-input" placeholder="日期標籤" value="${(p.dateTag || "").replace(/"/g, "&quot;")}" style="padding:7px 10px;font-size:12px;width:110px;" />
         </div>
         ${
@@ -726,6 +787,7 @@ function renderVouchers() {
     row.querySelector(".v-del").addEventListener("click", () => {
       state.vouchers.splice(idx, 1);
       renderVouchers();
+      keepDraft();
     });
     container.appendChild(row);
   });
@@ -910,7 +972,25 @@ function showPublishModal(result) {
 function initStudio() {
   setupPhotoListDragContainer();
   renderPhotoList();
-  applyPresetRole("wife", { announce: false });
+  applyPresetRole("wife", { replaceAll: true });
+  restoreDraft();
+  document.getElementById("draftClearBtn").addEventListener("click", () => {
+    if (!confirm("這次寫的文字會清掉，換回範本，確定嗎？")) return;
+    applyPresetRole(state.presetId, { replaceAll: true });
+    for (const id of DRAFT_ONLY) document.getElementById(id).value = "";
+    keepDraft();
+    document.getElementById("draftNotice").hidden = true;
+  });
+  const form = document.getElementById("studioForm");
+  for (const type of ["input", "change"]) {
+    form.addEventListener(type, () => {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(keepDraft, 400);
+    });
+  }
+  window.addEventListener("pagehide", () => {
+    if (draftTimer) keepDraft();
+  });
 
   // Audio preview button
   const previewMusicBtn = document.getElementById("previewMusicBtn");
@@ -994,6 +1074,7 @@ function initStudio() {
         note: btn.dataset.note
       });
       renderVouchers();
+      keepDraft();
     });
   });
 
@@ -1001,6 +1082,7 @@ function initStudio() {
     if (state.vouchers.length >= 6) return;
     state.vouchers.push({ icon: "", title: "", note: "" });
     renderVouchers();
+    keepDraft();
   });
 
   // Publish Submit
@@ -1024,9 +1106,14 @@ function initStudio() {
     publishBtn.textContent = "✨ 正在產生卡片連結…";
 
     try {
-      showPublishModal(await publishDraft((text) => {
+      const result = await publishDraft((text) => {
         publishBtn.textContent = text;
-      }));
+      });
+      clearTimeout(draftTimer);
+      draftTimer = 0;
+      saveDraft(localStorage, null);
+      document.getElementById("draftNotice").hidden = true;
+      showPublishModal(result);
     } catch (err) {
       alert(`發佈失敗：${err.message}`);
     } finally {

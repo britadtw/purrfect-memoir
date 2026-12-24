@@ -31,16 +31,21 @@ function formatDateTimeYmdHm(ts) {
 }
 
 function startAmbientParticles(canvas, theme) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return { triggerBurst() {}, destroy() {} };
   const ctx = canvas.getContext("2d");
   let animId = null;
   let width = 0;
   let height = 0;
   const bursts = [];
 
+  // The canvas covers the screen, not the whole page, so it is drawn at the size it is shown
   const resize = () => {
-    const rect = canvas.parentElement?.getBoundingClientRect();
-    width = canvas.width = rect ? rect.width : window.innerWidth;
-    height = canvas.height = rect ? Math.max(rect.height, window.innerHeight) : window.innerHeight;
+    const sharp = Math.min(window.devicePixelRatio || 1, 2);
+    width = canvas.clientWidth || window.innerWidth;
+    height = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.round(width * sharp);
+    canvas.height = Math.round(height * sharp);
+    ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
   };
   resize();
   window.addEventListener("resize", resize);
@@ -124,7 +129,12 @@ function startAmbientParticles(canvas, theme) {
     ctx.restore();
   }
 
+  // cx and cy count from the corner of the card, which may be scrolled far above the screen
   function triggerBurst(cx, cy, particleCount = 34) {
+    const card = canvas.parentElement.getBoundingClientRect();
+    const own = canvas.getBoundingClientRect();
+    cx += card.left - own.left;
+    cy += card.top - own.top;
     const palette = isSakura
       ? ["#E87A96", "#F4A7B9", "#FADCE4", theme.colors.gold]
       : isSea
@@ -332,6 +342,11 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
   stage.style.setProperty("--c-ink", c.ink);
   stage.style.setProperty("--c-muted", c.muted);
   stage.style.setProperty("--c-accent", c.accent);
+  if (theme.isDark) {
+    // The accent of a dark theme is light: white on it, or it on white, cannot be read
+    stage.style.setProperty("--c-on-accent", c.bg);
+    stage.style.setProperty("--c-on-paper", c.bg);
+  }
   stage.style.setProperty("--c-accent-soft", c.accentSoft);
   stage.style.setProperty("--c-gold", c.gold);
   stage.style.setProperty("--c-border", c.border);
@@ -705,7 +720,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
           <div style="font-size:13px;margin-bottom:8px;">輸入永久保存密語：</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
             <input type="text" data-role="forever-input" placeholder="輸入密語" style="padding:8px 12px;border-radius:8px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-ink);font-size:14px;text-transform:uppercase;" />
-            <button type="button" class="pm-pill-btn" data-role="forever-submit" style="background:var(--c-accent);color:#fff;border-color:var(--c-accent);">確認解鎖 ✨</button>
+            <button type="button" class="pm-pill-btn" data-role="forever-submit" style="background:var(--c-accent);color:var(--c-on-accent);border-color:var(--c-accent);">確認解鎖 ✨</button>
           </div>
           <div data-role="forever-msg" style="font-size:12px;margin-top:8px;"></div>
         </div>
@@ -846,7 +861,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
         ${
           mainGift.clueOrUrl
             ? /^https?:\/\//i.test(mainGift.clueOrUrl.trim())
-              ? `<a href="${escapeHtml(mainGift.clueOrUrl.trim())}" target="_blank" rel="noopener noreferrer" class="pm-pill-btn" style="margin-top:10px;background:var(--c-accent);color:#fff;border:none;text-decoration:none;">🔗 開啟專屬禮物連結</a>`
+              ? `<a href="${escapeHtml(mainGift.clueOrUrl.trim())}" target="_blank" rel="noopener noreferrer" class="pm-pill-btn" style="margin-top:10px;background:var(--c-accent);color:var(--c-on-accent);border:none;text-decoration:none;">🔗 開啟專屬禮物連結</a>`
               : `<div style="margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--c-bg);border:1px solid var(--c-border);font-size:14px;font-family:'PingFang TC',sans-serif;">
                    🔍 <strong>禮物線索：</strong>${escapeHtml(mainGift.clueOrUrl)}
                  </div>`
@@ -1598,7 +1613,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
         </p>
         <div style="display:flex;gap:10px;justify-content:center;">
           <button type="button" class="pm-pill-btn" data-role="cancel-redeem" style="flex:1;justify-content:center;">先留著</button>
-          <button type="button" class="pm-pill-btn" data-role="confirm-redeem" style="flex:1;justify-content:center;background:var(--c-accent);color:#fff;border-color:var(--c-accent);font-weight:700;">
+          <button type="button" class="pm-pill-btn" data-role="confirm-redeem" style="flex:1;justify-content:center;background:var(--c-accent);color:var(--c-on-accent);border-color:var(--c-accent);font-weight:700;">
             確定兌換 ${motif}
           </button>
         </div>
@@ -1883,7 +1898,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
         modal.innerHTML = `
           <img src="${blobUrl}" alt="Keepsake Poster" />
           <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;justify-content:center;">
-            <a href="${blobUrl}" download="${escapeHtml(filename)}" class="pm-pill-btn" style="background:var(--c-accent);color:#fff;border:none;text-decoration:none;">
+            <a href="${blobUrl}" download="${escapeHtml(filename)}" class="pm-pill-btn" style="background:var(--c-accent);color:var(--c-on-accent);border:none;text-decoration:none;">
               💾 下載紀念海報 (.png)
             </a>
             <button type="button" class="pm-pill-btn" data-role="share-img-btn" style="display:none;">
