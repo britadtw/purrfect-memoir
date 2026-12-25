@@ -98,6 +98,10 @@ cloudflared tunnel --url http://localhost:3210
 - SQLite 開啟 `secure_delete`，刪除的內容會在資料庫檔內以零覆寫。每次刪除與巡檢之後，伺服器執行 `wal_checkpoint(TRUNCATE)` 清空 WAL，舊版本不會留在 `-wal` 檔。`tests/erasure.test.mjs` 在伺服器執行中直接搜尋資料庫檔案的位元組來驗證。
 - 已下載的離線時光膠囊與紀念海報、封存到 Nextcloud 的副本，以及家用主機每晚的加密備份（資料庫與照片，最多保留約五週），不受雲端刪除影響。
 
+## 📣 廣告
+
+依[共同原則的廣告一節](PROJECT-PRINCIPLES.md#廣告)。只在 `/wishes` 的寫信教學之後放一則，由 `public/js/home-ad.js` 在捲到附近時載入。單元編號由環境變數 `AD_SLOT` 帶入，留空就整站沒有廣告程式碼。製作頁、收到的卡片、示範卡、後台、帶參數的網址和 404 頁都沒有。
+
 ## 🔎 搜尋與 AI 收錄
 
 - 公開頁：製作工坊 `/` 與示範卡 `/c/demo`。首頁含介紹、保存方式、範例、FAQ、canonical、Open Graph 與 JSON-LD；FAQ 結構化資料必須和頁面上的問答逐字一致，測試會檢查。

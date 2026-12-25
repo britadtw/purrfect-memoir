@@ -22,7 +22,7 @@ jobs:
 
       - name: Node syntax check
         run: |
-          for f in server/*.mjs public/js/*.mjs; do
+          for f in server/*.mjs public/js/*.mjs public/js/*.js; do
             node --check "$f"
           done
 
@@ -52,6 +52,7 @@ jobs:
           network: main_network
           volumes: |
             purrfect-memoir-data:/app/data
+          # AD_SLOT 是 AdSense 廣告單元的編號（不是機密）。留空就整站都沒有廣告程式碼。
           env: |
             NODE_ENV=production
             PORT=3210
@@ -59,6 +60,7 @@ jobs:
             TZ=Asia/Taipei
             PUBLIC_BASE_URL=https://card.britad.com
             MIN_FREE_GB=100
+            AD_SLOT=7432098889
           secret_env: |
             ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
             NEXTCLOUD_URL=${{ secrets.NEXTCLOUD_URL }}

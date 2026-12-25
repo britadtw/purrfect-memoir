@@ -50,7 +50,7 @@ const MIME_TYPES = {
 };
 
 // Indexable pages and the day their copy last changed. Update the date when the text changes.
-const PAGES = { "/": "2026-12-24", "/wishes": "2026-12-24", "/c/demo": "2026-12-22" };
+const PAGES = { "/": "2026-12-24", "/wishes": "2026-12-25", "/c/demo": "2026-12-22" };
 
 // Other public pages reuse the home page's anonymous counter and its notice.
 const STATS_BLOCK = /<!-- brad-stats -->[\s\S]*<!-- end-stats -->/.exec(
@@ -346,6 +346,9 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
     ...(nextcloudRequestFn ? { requestFn: nextcloudRequestFn } : {})
   });
   const configuredPublicOrigin = String(env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+
+  // One AdSense unit, on /wishes only. Without a unit number no ad markup is sent at all.
+  const adSlot = /^\d{6,}$/.test(env.AD_SLOT || "") ? env.AD_SLOT : "";
 
   store.sweepExpiredCards();
   ensureDemoCard(store);
@@ -1087,8 +1090,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         if (fullPath.startsWith(PUBLIC_DIR) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
           const ext = path.extname(fullPath).toLowerCase();
           if (ext === ".html") {
+            // A query string always gets the plain page, so the ad only appears on the canonical address.
+            const adParts = adSlot && req.url === "/wishes" ? /<!--\/?ad-->/g : /<!--ad-->[\s\S]*?<!--\/ad-->/g;
             const html = fs
               .readFileSync(fullPath, "utf8")
+              .replace(adParts, "")
+              .replace("__SLOT__", adSlot)
               .replaceAll("__ASSET_VER__", ASSET_VERSION)
               .replace("__STATS__", () => STATS_BLOCK)
               .replaceAll("__ORIGIN__", escapeAttr(origin));

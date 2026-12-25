@@ -768,3 +768,31 @@ test("Seaside Party theme: no cat motif, assets exist, OG image and offline caps
     assert.ok(capHtml.includes(`/assets/themes/seaside-party/${key}.jpg`));
   }
 });
+
+test("One ad on the canonical /wishes address and nowhere else", async (t) => {
+  const adCode = /home-ad|adsbygoogle|googlesyndication|data-ad-|ca-pub-|關閉個人化廣告/;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "purrfect-ad-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const open = (AD_SLOT) => createAppServer({ dataDir, env: { AD_SLOT, ADMIN_PASSWORD: "ad-test-pw" } });
+
+  const { handler, store } = open("1234567890");
+  const read = async (url) => (await invokeHandler(handler, { url })).text();
+  const html = await read("/wishes");
+  assert.equal(html.match(/<ins class="adsbygoogle"/g).length, 1);
+  assert.ok(html.includes('data-ad-client="ca-pub-4436419368682749" data-ad-slot="1234567890"'));
+  assert.ok(html.includes('<aside class="home-ad" data-at="http://localhost:3210/wishes" hidden><small>廣告</small>'));
+  assert.ok(html.indexOf('id="letter"') < html.indexOf('<aside class="home-ad"') && html.indexOf('<aside class="home-ad"') < html.indexOf("把祝福放進會動的生日卡片</h2>"));
+  assert.ok(html.includes("policies.google.com/technologies/partner-sites") && html.includes("myadcenter.google.com"));
+  assert.doesNotMatch(html, /__[A-Z_]+__|<!--\/?ad-->/);
+  const loader = await invokeHandler(handler, { url: /src="(\/js\/home-ad\.js\?v=\w+)"/.exec(html)[1] });
+  assert.equal(loader.status, 200);
+  assert.match(loader.headers["content-type"], /javascript/);
+  for (const url of ["/wishes?a=1", "/wishes.html", "/", "/c/demo", "/c/not-a-card", "/card.html", "/admin", "/nope"]) assert.doesNotMatch(await read(url), adCode, url);
+  store.db.close();
+
+  for (const slot of [undefined, "", '12"><script>']) {
+    const off = open(slot);
+    assert.doesNotMatch((await invokeHandler(off.handler, { url: "/wishes" })).text(), adCode);
+    off.store.db.close();
+  }
+});

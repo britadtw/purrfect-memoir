@@ -568,3 +568,12 @@ html, body {
 .st-about blockquote { margin: 8px 0; padding: 14px 18px; border-left: 3px solid var(--st-gold); background: var(--st-input-bg); font-size: 15px; line-height: 1.9; }
 .st-copied { position: fixed; left: 50%; bottom: 24px; z-index: 50; transform: translateX(-50%); margin: 0; padding: 11px 20px; border-radius: 999px; background: var(--st-ink); color: #fff; font-size: 14px; white-space: nowrap; }
 .st-copied:empty { display: none; }
+
+/* One ad on /wishes. The height is reserved up front so nothing moves when it arrives. */
+.home-ad { --height: 50px; height: calc(22px + var(--height)); margin: 26px 0 40px; text-align: center; }
+.home-ad small { display: block; font-size: 12px; line-height: 22px; color: var(--st-muted); }
+.home-ad ins { display: block; width: 100%; height: var(--height); overflow: hidden; text-decoration: none; }
+.home-ad:has(ins[data-ad-status="unfilled"]) { display: none; }
+@media (max-width: 335px) { .home-ad { display: none; } }
+@media (min-width: 530px) { .home-ad { --height: 60px; } }
+@media (min-width: 820px) { .home-ad { --height: 90px; } }
